@@ -121,6 +121,12 @@
             <span :class="statusClass(row.status)">{{ statusText(row.status) }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="创建时间" width="160">
+          <template #default="{ row }">
+            <!-- 实例建立时间，用于核对策略是何时开始验证的；空值回退为「-」 -->
+            <span>{{ formatDateTime(row.created_time) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="最近运行" width="160">
           <template #default="{ row }">
             <!-- 优先展示最近一次 tick（含盘中风控心跳），last_tick_time 只记录信号周期 -->
@@ -164,6 +170,10 @@
           <div class="text-xs text-gray-500">已实现盈亏</div>
           <div class="text-lg font-semibold">{{ current.account.realized_pnl.toFixed(2) }}</div>
         </div>
+        <div class="border rounded p-3">
+          <div class="text-xs text-gray-500">创建时间</div>
+          <div class="text-sm font-semibold">{{ formatDateTime(current.created_time) }}</div>
+        </div>
       </div>
       <div v-if="current.last_result" class="mb-4">
         <div class="text-xs text-gray-500 mb-1">
@@ -200,6 +210,7 @@ import QuantLiveAPI, {
   type QuantLiveTradeRecord,
 } from "@api/module_quant/live.ts";
 import { QuantBacktestAPI, type QuantStrategyTable } from "@api/module_quant/backtest.ts";
+import { formatDateTime } from "@utils/common";
 
 const props = defineProps<{ mode: "paper" | "live" }>();
 
