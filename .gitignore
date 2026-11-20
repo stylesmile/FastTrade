@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.docker.example
 !front-web/.env.development.example
 !front-web/.env.production.example
 # 量化环境配置目录：整目录内容忽略（含 .env.dev / .env.prod 真实密钥），只保留可提交的模板
