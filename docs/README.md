@@ -178,6 +178,15 @@ front-web/src/views/
 7. [AI 助手](./admin/06-AI助手.md)
 8. [权限与安全](./admin/07-权限与安全.md)
 
+### 部署与运维
+
+- [部署与运维总览](./deployment/README.md)
+- [安装与启动](./deployment/01-安装与启动.md)
+- [配置参考](./deployment/02-配置参考.md)
+- [备份恢复与迁移](./deployment/03-备份恢复与迁移.md)
+- [升级与回滚](./deployment/04-升级与回滚.md)
+- [生产加固](./deployment/05-生产加固.md)
+
 ### 对比分析
 
 - [FastTrade vs QuantDinger 对比与差距分析](./对比分析-QuantDinger.md)
