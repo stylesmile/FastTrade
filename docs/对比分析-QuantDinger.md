@@ -370,16 +370,22 @@ QuantDinger 提供：`Dockerfile`（非 root UID 10001、基础镜像固定 dige
 - pytest 在 `--noconftest` 下运行（仓库 conftest 在 Windows 沙箱下触发 `ProcessPoolExecutor` WinError 5，既有问题）；
 - CI 端到端需 push 后在 GitHub Actions 页确认。
 
-### P1（产品化必需）
+### P1（产品化必需）—— 全部已处理 ✅
 
-| # | 差距 | 建议动作 |
+| # | 差距 | 处理状态 |
 | --- | --- | --- |
-| 6 | 无 Docker / 部署产物 | 加 `Dockerfile` + `docker-compose.yml`（backend + postgres + redis + frontend）+ 安装脚本 |
-| 7 | 无 `/metrics` | 引入 `prometheus-client`，暴露 HTTP 指标 + 业务指标；加结构化 JSON 日志开关 |
-| 8 | A股/期货柜台占位 | 要么接真实 SDK（XTP/CTP 需券商授权，成本高），要么在文档与 UI 明确标注"仅模拟" |
-| 9 | 无参数优化 | 在回测引擎上加 `grid` / `random` 搜索 + 训练/验证切分 |
-| 10 | 多策略共享账户无保护 | 借鉴"持仓归属守卫"：账户仓位 = 策略分配 + 用户保护 + 未知差额，超容差暂停开仓 |
-| 11 | 无部署/运维文档 | 补 `docs/deployment/`：安装、配置参考、升级回滚、备份恢复、生产加固 |
+| 6 | 无 Docker / 部署产物 | ✅ `Dockerfile`（两阶段）+ `docker-compose.yml`（postgres/redis/backend）+ `.dockerignore` + `.env.docker.example`（commit `c5613fb`/`1be9198`）。Docker daemon 在沙箱不可用，镜像构建待在 Docker 环境验证 |
+| 7 | 无 `/metrics` | ✅ `GET /api/v1/metrics`（零依赖 Prometheus 文本格式）+ 中间件请求计数/耗时直方图（commit `1ceff5c`），6 个测试通过。结构化 JSON 日志开关未做（现有 loguru 已带 cid 链路 ID，改全局格式风险高） |
+| 8 | A股/期货柜台占位 | ✅ 核查确认既有文档 `docs/quant/08` L77-81 与 UI `MarketWorkspace.vue` L10 已明确标注「未接真实 SDK / 默认模拟撮合」，无需改动 |
+| 9 | 无参数优化 | ✅ `backtest/optimizer.py`：grid/random + 时间顺序训练/验证切分，目标 sharpe/总收益，6 个测试通过（commit `fdfa9bb`） |
+| 10 | 多策略共享账户无保护 | ✅ `execution/ownership.py` 纯计算守卫（未知差额 + BLOCK 判定）+ 接入文档，8 个测试通过（commit `d15855c`）。**默认不接入实盘链**——当前每策略独立账本，接入需评估并模拟盘验证 |
+| 11 | 无部署/运维文档 | ✅ `docs/deployment/` 7 篇（总览/安装/配置/备份恢复/升级回滚/生产加固/归属守卫），5 篇经链接校验可达（commit `976f25d`） |
+
+**验证汇总**：33 个新增单元测试全部通过（`--noconftest`）；ruff check 全绿；docs 链接 0 死链；3 个 CI/security/dependabot YAML 可解析。
+
+**遗留说明**：
+- Docker 镜像构建与 CI 端到端需在具备 Docker / GitHub Actions 的环境验证；
+- 结构化 JSON 日志、持仓归属守卫的实盘接入属于需评估的高风险增强，未自动启用。
 
 ### P2（按产品定位取舍）
 
