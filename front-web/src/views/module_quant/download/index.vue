@@ -1,7 +1,7 @@
 <!-- 量化-下载：币安 K 线下载与本地 CSV 导入 -->
 <template>
   <div class="flex flex-col gap-4 p-4 [&>*]:shrink-0">
-    <el-card shadow="never">
+    <el-card shadow="never" class="quant-compact-card">
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">下载币安数据</span>
@@ -81,7 +81,7 @@
       </div>
     </el-card>
 
-    <el-card shadow="never">
+    <el-card shadow="never" class="quant-compact-card">
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">导入本地 CSV</span>
@@ -266,3 +266,14 @@ onMounted(() => {
   void fetchFiles();
 });
 </script>
+
+<style scoped lang="scss">
+/* 下载/导入两张表单卡片元素不多，收紧内边距与行距，减少首屏纵向占用 */
+.quant-compact-card :deep(.el-card__body) {
+  padding: 14px 20px;
+}
+
+.quant-compact-card :deep(.el-form-item) {
+  margin-bottom: 6px;
+}
+</style>
