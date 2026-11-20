@@ -7,6 +7,7 @@ from app.modules.common.file.controller import FileRouter
 from app.modules.generator.gencode.controller import GenRouter
 from app.modules.monitor.cache.controller import CacheRouter
 from app.modules.monitor.health.controller import HealthRouter
+from app.modules.monitor.metrics.controller import MetricsRouter
 from app.modules.monitor.online.controller import OnlineRouter
 from app.modules.monitor.server.controller import ServerRouter
 from app.modules.ops.dbconsole.controller import DbConsoleRouter
@@ -82,6 +83,8 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
 }
 
 api_v1 = APIRouter()
+# /metrics 不走域前缀与鉴权，供 Prometheus 直接抓取
+api_v1.include_router(MetricsRouter)
 for prefix, controllers in DOMAIN_CONTROLLERS.items():
     router = APIRouter(prefix=prefix)
     for controller in controllers:

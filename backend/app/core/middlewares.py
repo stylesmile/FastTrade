@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from typing import Any
 
@@ -16,6 +17,7 @@ from app.config.setting import settings
 from app.core.exceptions import CustomException
 from app.core.logger import logger, reset_correlation_id, set_correlation_id
 from app.core.redis_crud import RedisCURD
+from app.modules.monitor.metrics.collector import observe_request
 from app.utils.ip_local_util import get_client_ip
 
 
@@ -41,6 +43,8 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         client_ip = get_client_ip(request)
+        # 指标采集起点：只观测成功进入业务链的请求，低基数路径见 _metric_path
+        started = time.perf_counter()
 
         try:
             path = request.url.path
@@ -67,10 +71,22 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
                 )
                 return ErrorResponse(msg="IP已被黑名单" if is_blacklisted else "演示环境，禁止操作")
 
-            return await call_next(request)
+            response = await call_next(request)
+            self._observe(request, response.status_code, started)
+            return response
         except CustomException as e:
             logger.exception(f"中间件异常: {e!s}")
             return ErrorResponse(msg="系统异常，请联系管理员", data=str(e))
+
+    @staticmethod
+    def _observe(request: Request, status_code: int, started: float) -> None:
+        """记录 HTTP 指标。路径优先用路由模板，避免 query/路径参数造成高基数。"""
+        try:
+            route = request.scope.get("route")
+            path = getattr(route, "path", None) or request.url.path
+            observe_request(request.method, path, status_code, time.perf_counter() - started)
+        except Exception:  # noqa: BLE001 - 指标采集失败绝不能影响业务请求
+            pass
 
     @staticmethod
     async def _load_config(request: Request) -> dict:
