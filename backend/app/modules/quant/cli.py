@@ -555,13 +555,13 @@ def live_stop_command(
     _print_json(asyncio.run(_run()))  # 同步运行协程并以 JSON 打印结果 | Run the coroutine synchronously and print the result as JSON
 
 
-@quant_cli.command("init-menu", help="幂等补入三套量化菜单到既有数据库")  # 注册 init-menu 命令，幂等补入量化菜单 | Register the init-menu command to idempotently add quant menus
+@quant_cli.command("init-menu", help="幂等补入量化菜单与账户管理目录到既有数据库")  # 注册 init-menu 命令 | Register the init-menu command
 def init_menu_command(
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境参数，默认 dev | Environment parameter, defaults to dev
 ) -> None:
     """为已初始化的数据库补入菜单树；新库无需执行（sys_menu.json 已含） | Add menu trees to an already-initialized database; new databases need not run this (sys_menu.json already includes them).
 
-    用途 / Purpose: 幂等补入三套量化菜单到既有数据库 | Idempotently add three quant menu trees to an existing database.
+    用途 / Purpose: 幂等补入量化菜单与账户管理目录到既有数据库 | Idempotently add quant menus and the account directory to an existing database.
 
     参数 / Parameters:
         env: 运行环境 | Runtime environment.
@@ -597,5 +597,5 @@ def init_menu_command(
     typer.echo(  # 输出菜单处理结果 | Print the menu processing summary
         f"量化菜单处理完成：新建 {result['created']} 项，"  # 输出新建数量 | Print the number of created items
         f"已存在跳过 {result['skipped']} 项。刷新前端（重新登录）即可看到"  # 输出跳过数量与刷新提示 | Print the number of skipped items and a refresh hint
-        f"「web3-量化 / 量化-A股 / 量化-期货」。"  # 输出三套菜单名称 | Print the three menu names
+        f"「账户管理 / web3-量化 / 量化-A股 / 量化-期货」。"  # 输出菜单名称 | Print the menu names
     )  # 菜单处理结果输出结束 | End of menu processing summary output

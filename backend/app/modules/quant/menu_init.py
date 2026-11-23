@@ -1,7 +1,7 @@
-"""量化菜单初始化：向既有数据库幂等补入三套量化菜单树 | Quant menu initialization: idempotently add three quant menu trees to an existing database.
+"""量化与账户菜单初始化：向既有数据库幂等补入量化菜单树与账户管理目录 | Quant & account menu initialization: idempotently add quant menu trees and the account directory.
 
-新库的菜单来自 `sql/sys_menu.json`（已包含 web3-量化 / 量化-A股 / 量化-期货），
-New databases get their menus from `sql/sys_menu.json` (already including web3 Quant / Quant A-share / Quant Futures).
+新库的菜单来自 `sql/sys_menu.json`（已包含 web3-量化 / 量化-A股 / 量化-期货 / 账户管理），
+New databases get their menus from `sql/sys_menu.json` (already including web3 Quant / Quant A-share / Quant Futures / Account Management).
 既有库因种子数据「表已有数据则跳过」机制不会自动获得新菜单。本模块提供幂等命令。
 Existing databases do not automatically receive new menus due to the seed data "skip when table is non-empty" mechanism. This module provides an idempotent command.
 
@@ -65,6 +65,42 @@ def _page(name, permission, route_name, route_path, component, icon, order, desc
     }  # 页面字典构造结束 | End of the page dict
 
 
+def _button(name, permission, order, description):
+    """构造按钮节点 | Build a button node.
+
+    用途 / Purpose: 把按钮级权限封装为菜单字典（type=3 按钮），供角色授权树勾选 | Wrap a button-level
+    permission as a type=3 menu node so it can be selected in the role authorization tree.
+
+    参数 / Parameters:
+        name: 按钮名称，同时作为标题 | Button name and title.
+        permission: 权限标识字符串 | Permission identifier string.
+        order: 排序序号 | Sort order.
+        description: 菜单描述 | Description.
+
+    返回 / Returns:
+        表示按钮节点的字典 | A dict representing the button node.
+    """
+    return {
+        "name": name,
+        "type": 3,
+        "icon": None,
+        "order": order,
+        "permission": permission,
+        "route_name": None,
+        "route_path": None,
+        "component_path": None,
+        "status": 0,
+        "keep_alive": True,
+        "hidden": False,
+        "always_show": False,
+        "title": name,
+        "affix": False,
+        "redirect": None,
+        "scope": "web",
+        "description": description,
+    }
+
+
 def _directory(name, route_name, route_path, icon, order, description, children):
     """构造目录节点 | Build a directory node.
 
@@ -106,6 +142,12 @@ def _directory(name, route_name, route_path, icon, order, description, children)
     }  # 目录字典构造结束 | End of the directory dict
 
 
+WEB3_BACKTEST_PAGE = _page("web3-量化-回测", "module_quant:backtest:query", "QuantBacktest", "backtest",  # 回测页面：名称、权限、路由名、路径 | Backtest page: name, permission, route name, path
+                           "module_quant/backtest/index", "ri:line-chart-line", 3, "策略回测配置与结果查看")  # 回测页面：组件、图标、排序、描述 | Backtest page: component, icon, order, description
+WEB3_BACKTEST_PAGE["_children"] = [  # 回测页下挂按钮级权限节点 | Attach button-level permission nodes under the backtest page
+    _button("删除", "module_quant:backtest:delete", 1, "删除回测记录"),
+]  # 按钮节点结束 | End of button nodes
+
 WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant menu tree
     "web3-量化", "Web3Quant", "/web3-quant", "ri:bar-chart-2-line", 8,  # 目录基础参数：名称、路由名、路径、图标、排序 | Directory base params: name, route name, path, icon, order
     "Web3 量化：币安数据下载、回测、模拟盘与实盘",  # 目录描述 | Directory description
@@ -114,8 +156,7 @@ WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant me
               "module_quant/download/index", "ri:download-2-line", 1, "币安数据下载与本地 CSV 导入"),  # 下载页面：组件、图标、排序、描述 | Download page: component, icon, order, description
         _page("web3-量化-图表", "module_quant:data:query", "QuantChart", "chart",  # 图表页面：名称、权限、路由名、路径 | Chart page: name, permission, route name, path
               "module_quant/chart/index", "ri:bar-chart-line", 2, "已下载数据的 K 线与成交量图表"),  # 图表页面：组件、图标、排序、描述 | Chart page: component, icon, order, description
-        _page("web3-量化-回测", "module_quant:backtest:query", "QuantBacktest", "backtest",  # 回测页面：名称、权限、路由名、路径 | Backtest page: name, permission, route name, path
-              "module_quant/backtest/index", "ri:line-chart-line", 3, "策略回测配置与结果查看"),  # 回测页面：组件、图标、排序、描述 | Backtest page: component, icon, order, description
+        WEB3_BACKTEST_PAGE,  # 回测页面（含删除按钮权限）| Backtest page (with delete button permission)
         _page("web3-量化-模拟盘", "module_quant:live:query", "QuantPaper", "paper",  # 模拟盘页面：名称、权限、路由名、路径 | Paper page: name, permission, route name, path
               "module_quant/paper/index", "ri:play-circle-line", 4, "虚拟资金实时策略验证"),  # 模拟盘页面：组件、图标、排序、描述 | Paper page: component, icon, order, description
         _page("web3-量化-实盘", "module_quant:live:query", "QuantLive", "live",  # 实盘页面：名称、权限、路由名、路径 | Live page: name, permission, route name, path
@@ -165,22 +206,48 @@ def _market_menu(name, route_name, route_path, icon, order, description, prefix,
               f"{component_prefix}/{key}/index", icon, idx, desc)  # 组件路径、图标、排序与描述 | Component path, icon, order and description
         for idx, (key, icon, desc) in enumerate(specs, start=1)  # 从 1 开始枚举规格作为排序序号 | Enumerate specs from 1 as the sort order
     ]  # 子页面节点列表结束 | End of the child page node list
+    # 回测页下挂删除按钮权限节点 | Attach the delete button permission node under the backtest page
+    for page in children:  # 遍历页面节点 | Iterate over page nodes
+        if page["route_path"] == "backtest":  # 命中回测页 | Match the backtest page
+            page["_children"] = [_button("删除", f"{perm_prefix}:backtest:delete", 1, "删除回测记录")]  # 挂按钮节点 | Attach button node
+            break  # 只需处理一次 | Process once
     return _directory(name, route_name, route_path, icon, order, description, children)  # 组装并返回市场目录节点 | Assemble and return the market directory node
 
 
-QUANT_MENU_TREE: list[dict] = [  # 三套量化菜单树常量列表 | Constant list of the three quant menu trees
+# 账户管理菜单：五类账户共用同一套密钥表，按 market 隔离；页面复用 module_account/<key>/index
+ACCOUNT_PAGE_SPECS = [  # 五个账户配置页面的规格：键、显示名、权限前缀、图标、描述 | Specs for the five account pages
+    ("web3", "Web3", "module_quant", "ri:exchange-2-line", "Web3 账户密钥配置"),  # Web3 账户 | Web3 account
+    ("binance", "币安", "module_quant", "ri:coin-line", "币安交易所密钥配置"),  # 币安账户 | Binance account
+    ("astock", "A股", "module_quant_astock", "ri:stock-line", "A 股账户密钥配置（中泰 XTP）"),  # A 股账户 | A-share account
+    ("stock", "股票", "module_quant_astock", "ri:stock-line", "股票账户密钥配置"),  # 股票账户 | Stock account
+    ("futures", "期货", "module_quant_futures", "ri:bar-chart-box-line", "期货账户密钥配置（CTP）"),  # 期货账户 | Futures account
+]  # 规格列表结束 | End of specs
+
+ACCOUNT_MENU = _directory(  # 构造账户管理目录 | Build the account management directory
+    "账户管理", "Account", "/account", "ri:bank-card-line", 7,  # 目录基础参数 | Directory base params
+    "统一管理 Web3、币安、A股、股票、期货账户连接密钥",  # 目录描述 | Directory description
+    [  # 五个子页面 | Five child pages
+        _page(f"账户管理-{label}", f"{perm_prefix}:key:query", f"Account{key.title()}", key,  # 页面参数 | Page params
+              f"module_account/{key}/index", icon, idx, desc)  # 组件路径、图标、排序、描述 | Component path, icon, order, description
+        for idx, (key, label, perm_prefix, icon, desc) in enumerate(ACCOUNT_PAGE_SPECS, start=1)  # 枚举生成子页 | Derive pages
+    ],  # 子页面列表结束 | End of child pages
+)  # 账户管理目录构造结束 | End of account directory
+
+
+QUANT_MENU_TREE: list[dict] = [  # 量化与账户菜单树常量列表 | Constant list of quant and account menu trees
+    ACCOUNT_MENU,  # 账户管理目录（置于量化菜单之前）| Account management directory (before quant menus)
     WEB3_MENU,  # web3-量化菜单树 | Web3 Quant menu tree
     _market_menu("量化-A股", "QuantAStock", "/quant-astock", "ri:stock-line", 9,  # A 股菜单：名称、路由名、路径、图标、排序 | A-share menu: name, route name, path, icon, order
                  "A 股量化：中泰 XTP 柜台适配（默认离线/模拟）", "QuantAStock", "module_quant_astock"),  # A 股菜单：描述、前缀、权限前缀 | A-share menu: description, prefix, permission prefix
     _market_menu("量化-期货", "QuantFutures", "/quant-futures", "ri:bar-chart-box-line", 10,  # 期货菜单：名称、路由名、路径、图标、排序 | Futures menu: name, route name, path, icon, order
                  "期货量化：CTP 柜台适配（默认离线/模拟）", "QuantFutures", "module_quant_futures"),  # 期货菜单：描述、前缀、权限前缀 | Futures menu: description, prefix, permission prefix
-]  # 三套菜单树列表结束 | End of the three menu tree list
+]  # 菜单树列表结束 | End of the menu tree list
 
 
 async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
-    """幂等补入三套量化菜单树 | Idempotently add the three quant menu trees.
+    """幂等补入量化与账户管理菜单树 | Idempotently add quant and account menu trees.
 
-    用途 / Purpose: 把量化菜单树以幂等方式写入既有数据库，可重复执行 | Write the quant menu trees into an existing database idempotently, safe to re-run.
+    用途 / Purpose: 把菜单树以幂等方式写入既有数据库，可重复执行 | Write the menu trees into an existing database idempotently, safe to re-run.
 
     参数 / Parameters:
         db: 异步数据库会话，用于查询与写入菜单 | The async database session used to query and write menus.
@@ -244,6 +311,8 @@ async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
 
         # 父节点已存在时也补齐缺失的子菜单（支持版本升级追加页面） | Also backfill missing child menus when the parent exists (supports adding pages on upgrade)
         for child in children:  # 遍历每个子页面 | Iterate over each child page
+            child_buttons = child.get("_children", [])  # 取出页面下的按钮节点（如有）| Extract button nodes under the page (if any)
+            child_values = {k: v for k, v in child.items() if k != "_children"}  # 排除内部键，得到入库字段 | Exclude the internal key to get persistence fields
             child_existing = (  # 按路由路径与父 ID 查询已存在的子菜单 | Query an existing child menu by route path and parent ID
                 await db.execute(  # 执行查询 | Execute the query
                     select(MenuModel).where(  # 构造子菜单查询条件 | Build the child menu query conditions
@@ -259,9 +328,29 @@ async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
                     if child.get(field) is not None and getattr(child_existing, field, None) != child[field]:  # 仅当新值非空且与旧值不同时更新 | Update only when the new value is non-null and differs from the old one
                         setattr(child_existing, field, child[field])  # 同步字段值到已存在子菜单 | Sync the field value onto the existing child menu
                 skipped += 1  # 已存在计数加一 | Increment the skipped counter
-                continue  # 跳过创建，处理下一个子菜单 | Skip creation and move to the next child
-            db.add(MenuModel(**child, parent_id=parent.id))  # 构造并加入新子菜单，绑定父 ID | Build and add a new child menu bound to the parent ID
-            created += 1  # 新建计数加一 | Increment the created counter
+                page_node = child_existing  # 复用已存在页面节点，供下方补按钮 | Reuse the existing page node for button backfill below
+            else:  # 页面不存在则新建 | Create the page when missing
+                page_node = MenuModel(**child_values, parent_id=parent.id)  # 构造并加入新子菜单，绑定父 ID | Build and add a new child menu bound to the parent ID
+                db.add(page_node)  # 加入会话 | Add to session
+                await db.flush()  # 刷新以获取页面主键 | Flush to obtain the page primary key
+                created += 1  # 新建计数加一 | Increment the created counter
+
+            # 幂等补齐页面下的按钮权限节点（如回测删除按钮） | Idempotently backfill button permission nodes under the page (e.g. backtest delete)
+            for button in child_buttons:  # 遍历按钮节点 | Iterate over button nodes
+                button_existing = (  # 按权限标识与父 ID 查询已存在的按钮 | Query an existing button by permission and parent ID
+                    await db.execute(  # 执行查询 | Execute the query
+                        select(MenuModel).where(  # 构造按钮查询条件 | Build the button query conditions
+                            MenuModel.permission == button["permission"],  # 匹配权限标识 | Match the permission identifier
+                            MenuModel.parent_id == page_node.id,  # 匹配父页面 ID | Match the parent page ID
+                            MenuModel.is_deleted.is_(False),  # 仅未删除记录 | Only non-deleted records
+                        )  # 查询条件结束 | End of query conditions
+                    )  # 查询执行结束 | End of query execution
+                ).scalar_one_or_none()  # 取回至多一个结果 | Retrieve at most one result
+                if button_existing:  # 已存在则跳过 | Skip when it already exists
+                    skipped += 1  # 已存在计数加一 | Increment the skipped counter
+                    continue  # 处理下一个按钮 | Process the next button
+                db.add(MenuModel(**button, parent_id=page_node.id))  # 新建按钮节点，绑定父页面 ID | Create button node bound to the parent page ID
+                created += 1  # 新建计数加一 | Increment the created counter
         await db.flush()  # 刷新会话使本轮菜单变更生效 | Flush the session to apply this round of menu changes
 
     return {"created": created, "skipped": skipped}  # 返回新建与跳过计数 | Return the created and skipped counts
