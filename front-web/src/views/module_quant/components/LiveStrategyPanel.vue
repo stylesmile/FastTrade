@@ -20,17 +20,15 @@
       </template>
       <el-form :model="form" label-width="96px" inline>
         <el-form-item label="实例名称">
-          <el-select
+          <!-- 用自动补全而非 el-select allow-create：用户直接键入新名称时 v-model 立即生效，
+               否则文字只停留在输入框（filter 文本），点创建会被必填校验拦下 -->
+          <el-autocomplete
             v-model="form.name"
-            filterable
-            allow-create
-            default-first-option
+            :fetch-suggestions="queryExistingNames"
+            placeholder="输入新名称或选择已有实例"
             clearable
-            placeholder="选择已有实例或输入新名称"
             style="width: 200px"
-          >
-            <el-option v-for="n in existingNames" :key="n" :label="n" :value="n" />
-          </el-select>
+          />
         </el-form-item>
         <el-form-item label="策略">
           <el-select v-model="form.strategy_name" filterable placeholder="选择策略" style="width: 200px">
@@ -108,7 +106,7 @@
         <el-table-column label="净值/收益" width="150">
           <template #default="{ row }">
             <template v-if="row.account">
-              <div>{{ row.account.equity.toFixed(2) }}</div>
+              <div>{{ formatAmount(row.account.equity) }}</div>
               <div :class="row.account.equity >= row.account.initial_cash ? 'text-red-600' : 'text-green-600'" class="text-xs">
                 {{ formatPercent(row.account.equity / row.account.initial_cash - 1) }}
               </div>
@@ -156,19 +154,19 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4" v-if="current.account">
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">账户净值</div>
-          <div class="text-lg font-semibold">{{ current.account.equity.toFixed(2) }}</div>
+          <div class="text-lg font-semibold">{{ formatAmount(current.account.equity) }}</div>
         </div>
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">可用现金</div>
-          <div class="text-lg font-semibold">{{ current.account.cash.toFixed(2) }}</div>
+          <div class="text-lg font-semibold">{{ formatAmount(current.account.cash) }}</div>
         </div>
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">多头 / 空头</div>
-          <div class="text-lg font-semibold">{{ current.account.long_qty.toFixed(4) }} / {{ current.account.short_qty.toFixed(4) }}</div>
+          <div class="text-lg font-semibold">{{ formatQty(current.account.long_qty) }} / {{ formatQty(current.account.short_qty) }}</div>
         </div>
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">已实现盈亏</div>
-          <div class="text-lg font-semibold">{{ current.account.realized_pnl.toFixed(2) }}</div>
+          <div class="text-lg font-semibold">{{ formatAmount(current.account.realized_pnl) }}</div>
         </div>
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">创建时间</div>
@@ -241,13 +239,27 @@ const form = ref<QuantLiveStrategyForm>({
 
 type LiveRow = Record<string, any>;
 
-/** 已有实例名称（去重、去空），供「实例名称」下拉选择；仍可直接输入新名称 */
+/** 已有实例名称（去重、去空），供「实例名称」自动补全候选 */
 const existingNames = computed<string[]>(() => {
   const names = items.value.map((it) => String(it.name ?? "")).filter(Boolean);
   return Array.from(new Set(names));
 });
 
+/** 名称自动补全候选：按输入过滤已有名称，也允许直接输入不存在的新名称。 */
+const queryExistingNames = (queryText: string, callback: (items: Array<{ value: string }>) => void): void => {
+  const keyword = String(queryText || "").trim().toLowerCase();
+  callback(existingNames.value.filter((name) => !keyword || name.toLowerCase().includes(keyword)).map((value) => ({ value })));
+};
+
 const formatPercent = (value: number): string => `${(value * 100).toFixed(2)}%`;
+/**
+ * 金额格式化：账本快照是 JSON 列且无 schema 约束，早期实例落库时不含后来新增的字段
+ * （如 realized_pnl）。直接 .toFixed() 会对 undefined 抛 TypeError 导致详情卡片空白，
+ * 因此缺失/非法值统一回退为 0。
+ */
+const formatAmount = (value?: number | null): string => (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "0.00");
+/** 持仓数量格式化：缺失字段同样回退为 0.0000，避免历史快照渲染报错。 */
+const formatQty = (value?: number | null): string => (Number.isFinite(Number(value)) ? Number(value).toFixed(4) : "0.0000");
 /** 杠杆文案：1 倍即现货全额。 */
 const formatLeverage = (value?: number | null): string => (value && value > 0 ? `${value}x` : "1x");
 const statusText = (status: number): string => (status === 1 ? "运行中" : status === 2 ? "异常" : "已停止");
