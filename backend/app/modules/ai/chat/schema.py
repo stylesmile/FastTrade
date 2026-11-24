@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -114,6 +114,9 @@ class AiModelTestSchema(AiModelEndpointSchema):
     """连通性测试入参（按填写中的接口/密钥/模型探测，不落库）"""
 
     model_id: str = Field(..., min_length=1, max_length=100, description="模型 ID")
+    message_format: Literal["openai_chat", "openai_responses", "anthropic", "gemini"] = Field(
+        "openai_chat", description="消息格式：决定连通性测试使用的协议端点"
+    )
 
     @field_validator("model_id")
     @classmethod
@@ -145,6 +148,10 @@ class AiModelConfigSchema(AiModelEndpointSchema):
     name: str = Field(..., min_length=1, max_length=50, description="配置名称（用户可读）")
     model_id: str = Field(..., min_length=1, max_length=100, description="模型 ID")
     temperature: float = Field(0.7, ge=0.0, le=2.0, description="温度参数")
+    message_format: Literal["openai_chat", "openai_responses", "anthropic", "gemini"] = Field(
+        "openai_chat",
+        description="消息格式/协议：openai_chat-Chat Completions（默认）；openai_responses-Responses API；anthropic-Anthropic Messages 原生；gemini-Gemini generateContent 原生",
+    )
 
     @field_validator("model_id")
     @classmethod

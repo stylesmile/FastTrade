@@ -585,8 +585,49 @@ async def probe_available_models(base_url: str, api_key: str) -> list[dict[str, 
     ]
 
 
-async def probe_model_connection(base_url: str, api_key: str, model_id: str) -> dict[str, Any]:
-    """连通性测试：发一次最小 chat/completions 请求（max_tokens=1）。
+def build_probe_request(
+    base_url: str,
+    api_key: str,
+    model_id: str,
+    message_format: str = "openai_chat",
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """构造连通性测试的 (URL, 请求头, 请求体)，按消息格式走对应协议端点。
+
+    参数:
+    - base_url (str): API 基础地址。
+    - api_key (str): API 密钥（只进请求头，不落日志）。
+    - model_id (str): 模型 ID。
+    - message_format (str): 消息格式，见 AiModelConfigSchema.message_format。
+
+    返回:
+    - tuple[str, dict, dict]: 请求 URL、请求头、请求体。
+    """
+    root = base_url.rstrip("/")
+    headers = {"Content-Type": "application/json"}
+    if message_format == "openai_responses":
+        url = f"{root}/responses"
+        headers["Authorization"] = f"Bearer {api_key}"
+        body: dict[str, Any] = {"model": model_id, "input": "ping", "max_output_tokens": 1}
+    elif message_format == "anthropic":
+        url = f"{root}/messages"
+        headers["x-api-key"] = api_key
+        headers["anthropic-version"] = "2023-06-01"
+        body = {"model": model_id, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+    elif message_format == "gemini":
+        url = f"{root}/models/{model_id}:generateContent"
+        headers["x-goog-api-key"] = api_key
+        body = {"contents": [{"role": "user", "parts": [{"text": "ping"}]}], "generationConfig": {"maxOutputTokens": 1}}
+    else:
+        url = f"{root}/chat/completions"
+        headers["Authorization"] = f"Bearer {api_key}"
+        body = {"model": model_id, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+    return url, headers, body
+
+
+async def probe_model_connection(
+    base_url: str, api_key: str, model_id: str, message_format: str = "openai_chat"
+) -> dict[str, Any]:
+    """连通性测试：按消息格式发一次最小请求（max_tokens=1）。
 
     返回:
     - dict[str, Any]: {ok, model_id, latency_ms}
@@ -594,12 +635,11 @@ async def probe_model_connection(base_url: str, api_key: str, model_id: str) -> 
     异常:
     - CustomException: 接口不可达或返回非 2xx
     """
-    url = f"{base_url.rstrip('/')}/chat/completions"
-    body = {"model": model_id, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+    url, headers, body = build_probe_request(base_url, api_key, model_id, message_format)
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=_AI_PROBE_TIMEOUT) as client:
-            response = await client.post(url, headers=_ai_auth_headers(api_key), json=body)
+            response = await client.post(url, headers=headers, json=body)
     except httpx.HTTPError as e:
         raise CustomException(msg=f"连通性测试失败: {type(e).__name__}") from e
     latency_ms = int((time.perf_counter() - started) * 1000)

@@ -104,8 +104,8 @@ export const AiChatAPI = {
     });
   },
 
-  /** 测试接口连通性（按填写中的参数探测，不落库） */
-  testModelConnection(body: { base_url: string; api_key: string; model_id: string }) {
+  /** 测试接口连通性（按填写中的参数与消息格式探测，不落库） */
+  testModelConnection(body: { base_url: string; api_key: string; model_id: string; message_format?: string }) {
     return request<ApiResponse<AiModelTestResult>>({
       url: `${API_PATH}/model/test`,
       method: "post",
@@ -131,6 +131,8 @@ export interface AiModelConfigInput {
   api_key: string;
   model_id: string;
   temperature: number;
+  /** 消息格式/协议：openai_chat（默认）/ openai_responses / anthropic / gemini */
+  message_format?: string;
 }
 
 export interface AiModelConfigItem extends AiModelConfigInput {

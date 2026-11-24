@@ -148,6 +148,10 @@
                   </div>
                 </div>
                 <div class="detail-row">
+                  <span class="detail-label">消息格式</span>
+                  <span class="detail-value">{{ messageFormatLabel(item.message_format) }}</span>
+                </div>
+                <div class="detail-row">
                   <span class="detail-label">Temperature</span>
                   <span class="detail-value">{{ item.temperature.toFixed(1) }}</span>
                 </div>
@@ -229,6 +233,17 @@
             clearable
           />
         </ElFormItem>
+        <ElFormItem label="消息格式" prop="message_format">
+          <ElSelect v-model="form.message_format" class="w-full">
+            <ElOption
+              v-for="option in MESSAGE_FORMAT_OPTIONS"
+              :key="option.value"
+              :label="`${option.label}（${option.hint}）`"
+              :value="option.value"
+            />
+          </ElSelect>
+          <div class="form-tip">按服务商支持的协议选择；不确定时保留默认 OpenAI Chat Completions</div>
+        </ElFormItem>
         <ElFormItem :label="$t('common.aiConfig.modelId')" prop="model_id">
           <div class="w-full">
             <div class="flex items-center gap-2">
@@ -305,6 +320,12 @@ import AiChatAPI, {
 } from "@api/module_ai/chat.ts";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useI18n } from "vue-i18n";
+import {
+  DEFAULT_MESSAGE_FORMAT,
+  MESSAGE_FORMAT_OPTIONS,
+  messageFormatLabel,
+  normalizeMessageFormat,
+} from "./messageFormat";
 
 const { t } = useI18n();
 
@@ -329,6 +350,7 @@ const form = reactive<AiModelConfigItem>({
   api_key: "",
   model_id: "",
   temperature: 0.7,
+  message_format: DEFAULT_MESSAGE_FORMAT,
   created_time: null,
 });
 
@@ -372,6 +394,7 @@ async function testConnection() {
       base_url: form.base_url,
       api_key: form.api_key,
       model_id: form.model_id,
+      message_format: form.message_format,
     });
     ElMessage.success(t("common.aiConfig.connected", { ms: res.data.data?.latency_ms ?? "-" }));
   } catch {
@@ -427,7 +450,8 @@ const loadList = async () => {
     const res = await AiChatAPI.getModelConfig();
     if (res.data?.code === 0 && res.data.data) {
       const data: AiModelConfigList = res.data.data;
-      items.value = data.items || [];
+      // 历史配置可能没有 message_format，统一归一化为 openai_chat
+      items.value = (data.items || []).map((item) => ({ ...item, message_format: normalizeMessageFormat(item.message_format) }));
       activeId.value = data.active_id;
     }
   } catch {
@@ -444,6 +468,7 @@ const resetForm = () => {
   form.api_key = "";
   form.model_id = "";
   form.temperature = 0.7;
+  form.message_format = DEFAULT_MESSAGE_FORMAT;
   form.created_time = null;
   formRef.value?.clearValidate();
 };
@@ -460,6 +485,7 @@ const openEdit = (item: AiModelConfigItem) => {
   form.api_key = item.api_key;
   form.model_id = item.model_id;
   form.temperature = item.temperature;
+  form.message_format = normalizeMessageFormat(item.message_format);
   form.created_time = item.created_time;
   formRef.value?.clearValidate();
   dialogVisible.value = true;
@@ -480,6 +506,7 @@ const handleSave = async () => {
       api_key: form.api_key,
       model_id: form.model_id,
       temperature: form.temperature,
+      message_format: normalizeMessageFormat(form.message_format),
     };
     let res;
     if (form.id) {

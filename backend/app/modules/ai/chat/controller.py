@@ -212,7 +212,7 @@ async def test_model_connection_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:chat:update"]))],
     data: Annotated[AiModelTestSchema, Body(description="接口地址、密钥与模型 ID")],
 ) -> JSONResponse:
-    result = await probe_model_connection(data.base_url, data.api_key, data.model_id)
+    result = await probe_model_connection(data.base_url, data.api_key, data.model_id, data.message_format)
     return SuccessResponse(data=result, msg="连通性测试通过")
 
 
