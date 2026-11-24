@@ -94,14 +94,18 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import { Delete, Plus, Refresh } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AiChatAPI from "@api/module_ai/chat.ts";
 import { MarketAPI, marketLabel, type MarketKey, type WatchlistItem } from "@api/module_market/index.ts";
 import AddWatchlistModal from "./components/AddWatchlistModal.vue";
 import { buildStarterPrompts, composeAnalysisMessage, researchModes, type StarterPrompt } from "./prompts";
+import { buildKeyMissingMessage, hasConfiguredKey, resolveKeyGuardAction } from "./keyGuard";
 
 defineOptions({ name: "MarketAiAnalysis" });
+
+const router = useRouter();
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -200,7 +204,30 @@ const send = async () => {
   }
 };
 
-onMounted(loadWatchlist);
+/** 检查 AI 密钥配置，未配置则询问是否跳转密钥管理页 */
+const checkAiKey = async () => {
+  try {
+    const { data } = await AiChatAPI.getModelConfig();
+    const configured = hasConfiguredKey(data?.data);
+    const action = await resolveKeyGuardAction(configured, () =>
+      ElMessageBox.confirm(buildKeyMissingMessage(), "未配置 AI 密钥", {
+        type: "warning",
+        confirmButtonText: "去配置",
+        cancelButtonText: "稍后再说",
+      })
+    );
+    if (action === "navigate") {
+      await router.push({ name: "MarketAiKey" });
+    }
+  } catch {
+    // 配置查询失败不阻塞页面：用户仍可浏览自选股，发消息时会有错误提示
+  }
+};
+
+onMounted(() => {
+  void loadWatchlist();
+  void checkAiKey();
+});
 </script>
 
 <style scoped lang="scss">

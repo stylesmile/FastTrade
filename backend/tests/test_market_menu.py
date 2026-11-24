@@ -16,6 +16,8 @@ MENU_SEED = Path(__file__).resolve().parents[1] / "sql" / "sys_menu.json"
 # 期望的 AI 分析页面关键字段：组件路径、权限码 | Expected page fields: component path and permission
 EXPECTED_COMPONENT = "module_market/ai-analysis/index"
 EXPECTED_PERMISSION = "module_market:ai:query"
+# AI API 密钥管理页：组件路径与页面权限（复用行情域 ai:query，避免引入无 controller 支撑的新权限码）
+EXPECTED_KEY_COMPONENT = "module_market/ai-key/index"
 
 
 def _market_directory(nodes):
@@ -36,6 +38,11 @@ def _assert_market_tree(directory) -> None:
     assert page["component_path"] == EXPECTED_COMPONENT, f"AI 分析组件路径错误：{page['component_path']}"
     assert page["permission"] == EXPECTED_PERMISSION, f"AI 分析权限码错误：{page['permission']}"
     assert page["type"] == 2, "AI 分析应为页面节点"
+    assert "ai-key" in children, f"行情目录下应有 ai-key（AI API 密钥管理）页面，实际：{sorted(children)}"
+    key_page = children["ai-key"]
+    assert key_page["component_path"] == EXPECTED_KEY_COMPONENT, f"AI 密钥管理组件路径错误：{key_page['component_path']}"
+    assert key_page["permission"] == EXPECTED_PERMISSION, f"AI 密钥管理页权限码应复用行情域 ai:query：{key_page['permission']}"
+    assert key_page["type"] == 2, "AI 密钥管理应为页面节点"
 
 
 def test_quant_menu_tree_has_market_directory() -> None:
