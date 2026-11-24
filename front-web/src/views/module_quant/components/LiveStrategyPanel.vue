@@ -144,7 +144,7 @@
       </el-table>
     </el-card>
 
-    <el-card v-if="current" shadow="never">
+    <el-card v-if="current" ref="detailCardRef" shadow="never">
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">实例详情：{{ current.name }}</span>
@@ -200,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import QuantLiveAPI, {
   type QuantLiveStrategyForm,
@@ -220,6 +220,8 @@ const creating = ref(false);
 const tickingId = ref<number | null>(null);
 const current = ref<QuantLiveStrategyTable | null>(null);
 const trades = ref<QuantLiveTradeRecord[]>([]);
+/** 详情卡片 DOM 引用：详情卡片位于页面底部，打开后需滚动定位，否则用户看不到变化 */
+const detailCardRef = ref<{ $el?: HTMLElement } | null>(null);
 
 const form = ref<QuantLiveStrategyForm>({
   name: "",
@@ -330,10 +332,20 @@ const handleTick = async (row: LiveRow) => {
   }
 };
 
+/** 打开实例详情：请求失败时必须给出可见反馈，否则用户只看到「点击没反应」 */
 const handleSelect = async (row: LiveRow) => {
-  const { data: res } = await QuantLiveAPI.detail(row.id);
-  current.value = res?.data ?? items.value.find((item) => item.id === row.id) ?? null;
-  await loadTrades(row.id);
+  try {
+    const { data: res } = await QuantLiveAPI.detail(row.id);
+    // 详情接口异常返回（如实例已删除）时回退到列表行，保证详情卡片仍能打开
+    current.value = res?.data ?? items.value.find((item) => item.id === row.id) ?? null;
+    await loadTrades(row.id);
+    // 详情卡片在页面底部，打开后滚动到可见区域，避免用户以为「点击没反应」
+    await nextTick();
+    detailCardRef.value?.$el?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  } catch {
+    // 后端未启动/网络异常/权限不足都会走到这里；明确提示而不是静默中断
+    ElMessage.error("加载实例详情失败，请检查后端服务或稍后重试");
+  }
 };
 
 const loadTrades = async (id: number) => {
