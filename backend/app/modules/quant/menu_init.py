@@ -234,8 +234,24 @@ ACCOUNT_MENU = _directory(  # 构造账户管理目录 | Build the account manag
 )  # 账户管理目录构造结束 | End of account directory
 
 
+# 行情菜单：AI 分析（自选股 + 研究对话）| Market menu: AI Analysis (watchlist + research chat)
+MARKET_AI_PAGE = _page("行情-AI分析", "module_market:ai:query", "MarketAiAnalysis", "ai-analysis",  # AI 分析页：名称、权限、路由名、路径 | AI Analysis page: name, permission, route name, path
+                       "module_market/ai-analysis/index", "ri:brain-line", 1, "自选股管理与 AI 研究分析")  # 组件、图标、排序、描述 | Component, icon, order, description
+MARKET_AI_PAGE["_children"] = [  # AI 分析页下挂按钮级权限节点 | Attach button-level permission nodes under the AI Analysis page
+    _button("添加自选股", "module_market:watchlist:create", 1, "添加自选股"),
+    _button("删除自选股", "module_market:watchlist:delete", 2, "删除自选股"),
+]  # 按钮节点结束 | End of button nodes
+
+MARKET_MENU = _directory(  # 构造行情菜单树 | Build the Market menu tree
+    "行情", "Market", "/market", "ri:line-chart-line", 6,  # 目录基础参数：名称、路由名、路径、图标、排序 | Directory base params: name, route name, path, icon, order
+    "行情：自选股管理与 AI 研究分析",  # 目录描述 | Directory description
+    [MARKET_AI_PAGE],  # 子页面列表 | List of child pages
+)  # 行情菜单树构造结束 | End of the Market menu tree
+
+
 QUANT_MENU_TREE: list[dict] = [  # 量化与账户菜单树常量列表 | Constant list of quant and account menu trees
     ACCOUNT_MENU,  # 账户管理目录（置于量化菜单之前）| Account management directory (before quant menus)
+    MARKET_MENU,  # 行情菜单树（AI 分析）| Market menu tree (AI Analysis)
     WEB3_MENU,  # web3-量化菜单树 | Web3 Quant menu tree
     _market_menu("量化-A股", "QuantAStock", "/quant-astock", "ri:stock-line", 9,  # A 股菜单：名称、路由名、路径、图标、排序 | A-share menu: name, route name, path, icon, order
                  "A 股量化：中泰 XTP 柜台适配（默认离线/模拟）", "QuantAStock", "module_quant_astock"),  # A 股菜单：描述、前缀、权限前缀 | A-share menu: description, prefix, permission prefix

@@ -53,7 +53,7 @@ def test_new_markets_create_key_and_isolation(test_client, auth_headers) -> None
             created = _data(
                 test_client.post(
                     f"/account/{market}/keys",
-                    json={"name": name, "broker": BROKERS[market], "api_key": "PLAIN", "api_secret": "SECRET", "status": 1},
+                    json={"name": name, "broker": BROKERS[market], "api_key": "PLAIN", "api_secret": "SECRET", "status": 1, "env": "paper"},
                     headers=auth_headers,
                 )
             )
