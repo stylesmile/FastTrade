@@ -38,6 +38,10 @@ backend/tmp*.db-wal
 backend/tmp*.txt
 backend/tmp*.log
 backend/pytest-of-Administrator/
+# 本地 sqlite 运行库（由 DATABASE_NAME 决定，自动建表，非源码）
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
 
 # 本地工具数据（IDE 插件 / 助手工作记忆，非项目代码）
 .openidea/
