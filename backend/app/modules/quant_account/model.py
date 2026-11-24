@@ -32,6 +32,7 @@ class QuantExchangeKeyModel(ModelMixin, UserMixin):
     关键字段 | Key fields:
         - market: web3 / binance / astock / stock / futures
         - broker: binance / xtp / ctp
+        - env: paper-模拟盘 / live-实盘，决定这把密钥用于哪个环境 | Environment the key belongs to
         - api_key / api_secret: 加密后的密文，绝不返回明文 | Encrypted ciphertext, never returned in plain
         - extra_config: 非敏感扩展配置（如 CTP 交易/行情地址）| Non-sensitive extras
     """
@@ -45,6 +46,7 @@ class QuantExchangeKeyModel(ModelMixin, UserMixin):
     market: Mapped[str] = mapped_column(String(16), nullable=False, default=MARKET_WEB3, comment="市场：web3/binance/astock/stock/futures")  # 市场 | Market
     name: Mapped[str] = mapped_column(String(150), nullable=False, comment="密钥名称")  # 密钥名称 | Credential name
     broker: Mapped[str] = mapped_column(String(32), nullable=False, comment="柜台类型：binance/xtp/ctp")  # 柜台类型 | Broker type
+    env: Mapped[str] = mapped_column(String(16), nullable=False, default="paper", server_default="paper", comment="使用环境：paper-模拟盘，live-实盘")  # 使用环境（server_default 与迁移一致，保证存量行回填）| Environment (server_default matches the migration so existing rows backfill)
     api_key: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="加密后的 API Key")  # 加密 API Key | Encrypted key
     api_secret: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="加密后的 API Secret")  # 加密 API Secret | Encrypted secret
     extra_config: Mapped[dict | None] = mapped_column(JSONType, nullable=True, default=None, comment="非敏感扩展配置 JSON")  # 扩展配置 | Extras

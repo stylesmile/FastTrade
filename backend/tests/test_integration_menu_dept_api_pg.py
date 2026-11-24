@@ -15,9 +15,10 @@ def _n(p): return f"{p}_{uuid.uuid4().hex[:8]}"
 
 
 async def _clean(sql, **params):
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:
         async with e.begin() as c:

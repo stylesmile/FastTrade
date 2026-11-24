@@ -132,8 +132,8 @@ async def test_delete_fallback_and_bucket_validation(monkeypatch: pytest.MonkeyP
 
 
 async def test_bucket_protocol_and_copy(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     import app.modules.task.storage.browse.service as mod
+    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     s=_service(FakeAdapter())
     async def local(_sid): return StorageAdapterConfig(protocol=StorageProtocol.LOCAL,port=0,host="/tmp")
     s._get_source=local
@@ -150,8 +150,8 @@ async def test_bucket_protocol_and_copy(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 async def test_copy_move_guards(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     import app.modules.task.storage.browse.service as mod
+    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     s=_service(FakeAdapter())
     cfg=StorageAdapterConfig(protocol=StorageProtocol.LOCAL,port=0,host="/tmp")
     async def src(_sid): return cfg
@@ -171,8 +171,8 @@ async def test_copy_move_guards(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_download_dir_and_buckets(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     import app.modules.task.storage.browse.service as mod
+    from app.modules.task.storage.core.base import StorageAdapterConfig, StorageProtocol
     class A(FakeAdapter):
         async def download_dir(self,remote,local,concurrency=1):
             Path(local).mkdir(parents=True,exist_ok=True); (Path(local)/"a.txt").write_text("a")

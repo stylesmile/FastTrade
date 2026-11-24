@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.base_schema import PageResultSchema
-
 
 def test_job_schema() -> None:
     from app.modules.task.cronjob.job.schema import JobCreateSchema, SchedulerJobModifySchema

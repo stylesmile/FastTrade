@@ -6,7 +6,7 @@
 
 from typing import Annotated  # 导入类型标注 | Import typing annotation
 
-from fastapi import APIRouter, Depends, Security  # 导入路由与依赖 | Import router and DI helpers
+from fastapi import APIRouter, Depends, Query, Security  # 导入路由与依赖 | Import router and DI helpers
 from fastapi.exceptions import RequestValidationError  # 导入请求校验异常（422）| Import validation error for 422
 from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步会话 | Import async session
 
@@ -18,9 +18,12 @@ from app.core.router_class import OperationLogRoute  # 导入操作日志路由�
 from . import service  # 导入业务服务 | Import the service
 from .model import MARKETS  # 导入市场常量 | Import market constants
 from .schema import (  # 导入请求/响应模型 | Import schemas
+    ExchangeAccountSnapshotOutSchema,
     ExchangeKeyCreateSchema,
     ExchangeKeyOutSchema,
     ExchangeKeyUpdateSchema,
+    KeyTestOutSchema,
+    KeyTestSchema,
     PositionCreateSchema,
     PositionOutSchema,
     PositionUpdateSchema,
@@ -40,7 +43,7 @@ def _user_id(auth: AuthSchema) -> int | None:
     return getattr(auth.user, "id", None)  # 读用户主键 | Read the user id
 
 
-def build_router(market: str, perm_prefix: str, label: str, broker: str, path_prefix: str = "") -> APIRouter:
+def build_router(market: str, perm_prefix: str, label: str, broker: str, path_prefix: str = "", supports_exchange_sync: bool = False) -> APIRouter:
     """为单个市场构建密钥与持仓路由 | Build credential and position routes for one market.
 
     参数:
@@ -49,6 +52,7 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
     - label: 接口摘要与标签中的中文显示名。
     - broker: 该市场允许的柜台类型，错配按 422 拒绝。
     - path_prefix: 路由子路径前缀，用于把多个市场挂到同一域下（如 `/web3`）。
+    - supports_exchange_sync: 是否开放交易所实时账户拉取（demo/实盘持仓快照）。
 
     返回:
     - APIRouter: 已挂载密钥与持仓增删改查端点的路由。
@@ -99,6 +103,16 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
         await service.delete_key(db, market, key_id)  # 删除 | Delete
         return SuccessResponse(data={"id": key_id}, msg="删除成功")  # 返回统一响应 | Unified response
 
+    @router.post("/keys/test", summary=f"测试{label}密钥连通性", response_model=ResponseSchema[KeyTestOutSchema])
+    async def test_key_controller(
+        body: KeyTestSchema,
+        auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:key:query"]))],
+        db: Annotated[AsyncSession, Depends(db_getter)],
+    ):
+        """测试密钥连通性：支持表单明文（保存前）或已保存的 key_id | Test a credential before saving, or a stored one by id."""
+        result = await service.test_exchange_key(db, market, body)  # 探测 demo 与实盘 | Probe demo and live
+        return SuccessResponse(data=result, msg="测试完成")  # 返回统一响应 | Unified response
+
     @router.get("/positions", summary=f"查询{label}持仓", response_model=ResponseSchema[list[PositionOutSchema]])
     async def list_positions_controller(
         auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:position:query"]))],
@@ -138,5 +152,17 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
         """删除持仓 | Delete a position."""
         await service.delete_position(db, market, position_id)  # 删除 | Delete
         return SuccessResponse(data={"id": position_id}, msg="删除成功")  # 返回统一响应 | Unified response
+
+    if supports_exchange_sync:  # 仅接入了交易所账户的市场开放 | Only markets wired to the exchange
+        @router.get("/exchange-positions", summary=f"拉取{label}交易所持仓快照", response_model=ResponseSchema[ExchangeAccountSnapshotOutSchema])
+        async def exchange_positions_controller(
+            auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:position:query"]))],
+            db: Annotated[AsyncSession, Depends(db_getter)],
+            env: Annotated[str, Query(description="环境：paper-模拟盘（demo-api/demo-fapi.binance.com），live-实盘（api/fapi.binance.com）")] = "paper",
+            key_id: Annotated[int | None, Query(description="指定密钥 ID；不传时按 env 自动挑选启用的币安密钥")] = None,
+        ):
+            """从交易所拉取真实余额与合约持仓（demo / 实盘）| Fetch real balances and futures positions."""
+            snapshot = await service.fetch_exchange_positions(db, market, env, key_id)  # 拉取快照 | Fetch the snapshot
+            return SuccessResponse(data=snapshot, msg="查询成功")  # 返回统一响应 | Unified response
 
     return router  # 返回构造好的路由 | Return the router

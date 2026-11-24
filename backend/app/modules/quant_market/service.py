@@ -7,7 +7,7 @@
 
 import asyncio
 import csv
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ from ..quant.backtest.engine import load_candles, run_backtest
 from ..quant.execution.base import AccountLedger
 from ..quant.strategy.loader import load_strategy
 from .broker import get_broker
-from .config import MarketConfig, get_market
+from .config import get_market
 from .model import MARKET_MODELS
 from .schema import (
     MarketBacktestCreateSchema,
@@ -287,6 +287,22 @@ async def list_backtests(market_key: str, db: AsyncSession, *, limit: int = 100)
     return list((await db.execute(stmt)).scalars().all())
 
 
+async def get_backtest(market_key: str, db: AsyncSession, backtest_id: int) -> Any:
+    """按 ID 查询单个市场的回测记录，不存在或已删除时抛出业务异常。"""
+    model = MARKET_MODELS[market_key]["backtest"]
+    obj = await db.get(model, backtest_id)
+    if obj is None or obj.is_deleted:
+        raise CustomException(msg="回测记录不存在")
+    return obj
+
+
+async def delete_backtest(market_key: str, db: AsyncSession, backtest_id: int) -> None:
+    """软删除单个市场的回测记录（仅置 is_deleted，保留数据可追溯）。"""
+    obj = await get_backtest(market_key, db, backtest_id)
+    obj.is_deleted = True
+    await db.commit()
+
+
 async def create_live(
     market_key: str,
     params: MarketLiveCreateSchema,
@@ -344,7 +360,8 @@ async def run_tick(
     行情优先级：显式 price > 离线 CSV > 柜台适配器（XTP/CTP，默认模拟）。
     撮合复用 web3 的 run_tick + PaperExecutor，保证三套市场策略结果一致。
     """
-    from ..quant.execution.runner import PaperExecutor, run_tick as engine_run_tick
+    from ..quant.execution.runner import PaperExecutor
+    from ..quant.execution.runner import run_tick as engine_run_tick
 
     market = get_market(market_key)
     live_model = MARKET_MODELS[market_key]["live"]

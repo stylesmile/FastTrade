@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-
 from types import SimpleNamespace
 
 import pytest
 
-from app.core.exceptions import CustomException
 from app.modules.system.user.crud import UserCRUD
 
 
@@ -30,10 +28,10 @@ async def test_clear_non_soft() -> None:
 
 @pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="需要真实 PostgreSQL")
 async def test_base_crud_real_branches() -> None:
-    from sqlalchemy import select
-    from app.config.setting import settings
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     from app.modules.system.user.model import UserModel
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:

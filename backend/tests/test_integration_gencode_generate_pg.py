@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -42,9 +42,9 @@ def _auth():
 
 
 async def test_generate_code_isolated(test_client, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.modules.generator.gencode.service as svc_mod
     from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    import app.modules.generator.gencode.service as svc_mod
 
     table = _name(); func = f"IT {table}"
     root = tmp_path / "repo"; (root / "backend" / "app" / "plugin").mkdir(parents=True)
@@ -82,8 +82,8 @@ async def _noop():
 
 
 async def test_generate_guards(test_client) -> None:
-    from app.modules.generator.gencode.service import GenTableService
     from app.core.exceptions import CustomException
+    from app.modules.generator.gencode.service import GenTableService
     async with _db() as db:
         svc = GenTableService(_auth(), db)
         with pytest.raises(CustomException):
@@ -95,9 +95,9 @@ async def test_generate_guards(test_client) -> None:
 
 
 async def test_generate_code_with_sub(test_client, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.modules.generator.gencode.service as svc_mod
     from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    import app.modules.generator.gencode.service as svc_mod
     main = _name(); sub = _name(); func = f"IT Sub {main}"
     root = tmp_path / "repo"; (root / "backend" / "app" / "plugin").mkdir(parents=True)
     monkeypatch.setattr(svc_mod, "BASE_DIR", root / "backend")
@@ -127,8 +127,8 @@ async def test_generate_code_with_sub(test_client, tmp_path, monkeypatch: pytest
 
 
 async def test_gencode_missing_guards(test_client) -> None:
-    from app.modules.generator.gencode.service import GenTableService
     from app.core.exceptions import CustomException
+    from app.modules.generator.gencode.service import GenTableService
     async with _db() as db:
         svc = GenTableService(_auth(), db)
         with pytest.raises(CustomException):
@@ -140,11 +140,11 @@ async def test_gencode_missing_guards(test_client) -> None:
 
 
 async def test_generate_package_empty_and_traversal(test_client, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.modules.generator.gencode.jinja2_template_util as jm
+    import app.modules.generator.gencode.service as sm
+    from app.core.exceptions import CustomException
     from app.modules.generator.gencode.schema import GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    from app.core.exceptions import CustomException
-    import app.modules.generator.gencode.service as sm
-    import app.modules.generator.gencode.jinja2_template_util as jm
     name = _name()
     root = tmp_path / "repo"; (root / "backend").mkdir(parents=True)
     monkeypatch.setattr(sm, "BASE_DIR", root / "backend")
@@ -172,9 +172,9 @@ async def _pkg(): return "module_it"
 
 
 async def test_gencode_empty_and_sync_preview_edges(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.exceptions import CustomException
     from app.modules.generator.gencode.schema import GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    from app.core.exceptions import CustomException
     name = _name()
     async with _db() as db:
         svc = GenTableService(_auth(), db)

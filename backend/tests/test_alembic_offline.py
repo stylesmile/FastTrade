@@ -5,12 +5,10 @@ from __future__ import annotations
 import os
 
 import pytest
-
 from alembic import command
 from alembic.config import Config
 
 from app.config.path_conf import BASE_DIR
-
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="离线 PG 迁移")
 

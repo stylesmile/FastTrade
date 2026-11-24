@@ -7,8 +7,14 @@ from datetime import datetime
 from fastapi import Response
 
 from app.common.dataclasses import (
-    AccessToken, NewToken, RefreshToken, RequestCallNext, SnowflakeInfo,
-    TokenPayload, UploadUrl, UserAgentInfo,
+    AccessToken,
+    NewToken,
+    RefreshToken,
+    RequestCallNext,
+    SnowflakeInfo,
+    TokenPayload,
+    UploadUrl,
+    UserAgentInfo,
 )
 
 

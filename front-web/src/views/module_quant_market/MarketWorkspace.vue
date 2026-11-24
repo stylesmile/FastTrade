@@ -133,6 +133,13 @@
                 {{ row.result?.total_return !== undefined ? (row.result.total_return * 100).toFixed(2) + '%' : '-' }}
               </template>
             </el-table-column>
+            <el-table-column label="操作" width="80" fixed="right">
+              <template #default="{ row }">
+                <el-button v-hasPerm="[`${permPrefix}:backtest:delete`]" link type="danger" @click="handleDeleteBacktest(row)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -206,6 +213,8 @@ import type {
 const props = defineProps<{ market: "astock" | "futures"; initialTab?: string }>();
 
 const api = computed(() => (props.market === "astock" ? QuantAStockAPI : QuantFuturesAPI));
+/** 当前市场的权限前缀，用于按钮级鉴权（与后端 module_quant_{market}:backtest:delete 对齐）。 */
+const permPrefix = computed(() => (props.market === "astock" ? "module_quant_astock" : "module_quant_futures"));
 const label = computed(() => (props.market === "astock" ? "A股（中泰XTP）" : "期货（CTP）"));
 const broker = computed(() => (props.market === "astock" ? "XTP" : "CTP"));
 const symbolExample = computed(() => (props.market === "astock" ? "600519.SH" : "rb2410.SHFE"));
@@ -324,6 +333,22 @@ const handleBacktest = async () => {
   } finally {
     busy.value = false;
   }
+};
+
+/** 删除回测记录（软删除，需二次确认）。 */
+const handleDeleteBacktest = async (row: Record<string, any>) => {
+  try {
+    await ElMessageBox.confirm(`确定删除回测「${row.name || row.id}」吗？`, "提示", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  await api.value.deleteBacktest(row.id);
+  ElMessage.success("删除成功");
+  await fetchBacktests();
 };
 
 const fetchLives = async () => {

@@ -8,8 +8,8 @@ import pytest
 
 import app.utils.ip_local_util as I
 from app.core.exceptions import CustomException
-from app.modules.task.storage.core.local_adapter import LocalStorageAdapter
 from app.modules.task.cronjob.node.handlers import demo_handler as D
+from app.modules.task.storage.core.local_adapter import LocalStorageAdapter
 
 
 def test_searcher_branches(monkeypatch: pytest.MonkeyPatch) -> None:

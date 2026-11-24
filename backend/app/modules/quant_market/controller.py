@@ -104,6 +104,16 @@ def build_router(market_key: str, label: str) -> APIRouter:
         rows = await service.list_backtests(market_key, db, limit=limit)
         return SuccessResponse(data=[bt_out(item) for item in rows], msg="查询成功")
 
+    @router.delete("/backtest/{backtest_id}", summary=f"删除{label}回测记录", response_model=ResponseSchema[None])
+    async def delete_backtest_controller(
+        backtest_id: int,
+        auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm}:backtest:delete"]))],
+        db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
+    ):
+        # service.delete_backtest 内部自行 commit，使用不带外层 begin() 的会话。
+        await service.delete_backtest(market_key, db, backtest_id)
+        return SuccessResponse(msg="删除成功")
+
     @router.post("/live", summary=f"创建{label}实时策略实例", response_model=ResponseSchema[MarketLiveOutSchema])
     async def create_live_controller(
         data: MarketLiveCreateSchema,

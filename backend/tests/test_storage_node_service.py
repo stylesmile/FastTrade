@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.exceptions import CustomException
-
 from app.modules.task.storage.core.base import StorageProtocol
 from app.modules.task.storage.node.service import StorageNodeService
 
@@ -50,8 +49,8 @@ async def test_export_empty(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_node_queries(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.task.storage.node.schema import StorageNodeOutSchema
     from app.core.base_schema import PageResultSchema
+    from app.modules.task.storage.node.schema import StorageNodeOutSchema
     node=StorageNodeOutSchema(name="n",protocol="s3",port=443,bucket="b",username="u",password="x",endpoint="https://e")
     class C:
         async def get_or_404(self,**kw): return node
@@ -70,8 +69,8 @@ def _node():
 
 
 async def test_node_create_update_delete(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.task.storage.node.schema import StorageNodeCreateSchema, StorageNodeUpdateSchema
     import app.modules.task.storage.node.service as mod
+    from app.modules.task.storage.node.schema import StorageNodeCreateSchema
     node=_node()
     class C:
         def __init__(self,*a): self.deleted=None
@@ -144,7 +143,7 @@ async def test_active_source_branches(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_node_update_and_password_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.modules.task.storage.node.service as mod
-    from app.modules.task.storage.node.schema import StorageNodeUpdateSchema, StorageNodeTestSchema
+    from app.modules.task.storage.node.schema import StorageNodeTestSchema, StorageNodeUpdateSchema
     node=_node()
     class C:
         def __init__(self,*a): pass

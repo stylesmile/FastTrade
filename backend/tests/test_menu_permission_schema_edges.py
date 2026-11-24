@@ -5,10 +5,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
-from app.core.exceptions import CustomException
-from app.core.permission import Permission
 from sqlalchemy import column
+
+from app.core.permission import Permission
 
 
 async def test_permission_branches(monkeypatch: pytest.MonkeyPatch) -> None:

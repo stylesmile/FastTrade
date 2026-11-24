@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
-import app.modules.task.storage.core.base as B
 import app.modules.system.auth.oauth_service as O
+import app.modules.task.storage.core.base as B
 from app.core.exceptions import CustomException
 
 

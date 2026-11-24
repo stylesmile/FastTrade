@@ -39,6 +39,8 @@ ARCHIVE_DELAY_DAYS = 2  # 归档数据的延迟天数 | Delay in days before arc
 
 PAGE_LIMIT = 1000  # 单次 REST 请求最多返回的 K 线数量 | Max candles returned by a single REST request
 MAX_ATTEMPTS = 3  # 请求失败时的最大尝试次数 | Max number of attempts for a failed request
+# 永久性 HTTP 错误：请求本身不会被重试改变结果，重试只会浪费时间 | Permanent errors that must not be retried
+FATAL_HTTP_STATUS = {400, 401, 403, 410, 451}
 REQUEST_TIMEOUT = 60.0  # 单次 HTTP 请求的超时秒数 | HTTP request timeout in seconds
 ARCHIVE_CONCURRENCY = 8  # 归档 ZIP 下载的最大并发数 | Max concurrency for archive ZIP downloads
 
@@ -416,9 +418,16 @@ async def _get(client: httpx.AsyncClient, url: str, *, params: dict[str, Any] | 
             response = await client.get(url, params=params)  # 发起异步 GET | Issue the async GET request
             if response.status_code == 404:  # 404 表示该片段无数据 | 404 means no data for this period
                 return None  # 返回 None 表示无数据 | Return None to signal no data
+            if response.status_code == 451:  # 451 = 地域/法律封锁，重试永远不会成功 | 451 is a legal/geo block; retry can never succeed
+                raise CustomException(  # 立即失败并给出可操作建议 | Fail fast with an actionable hint
+                    msg="币安官方接口返回 451（地域访问受限，法律原因封锁），当前网络无法访问官方接口；"
+                        "请改用 --source archive"  # 替代方案指引（市场相关建议由 fetch_rows 补充）| Hint; market-specific advice added by fetch_rows
+                )  # 结束异常抛出 | End raise
+            if response.status_code in FATAL_HTTP_STATUS:  # 其余永久性 4xx 同样不重试 | Other permanent 4xx statuses are not retried either
+                raise CustomException(msg=f"币安数据请求失败（HTTP {response.status_code}，永久性错误，不再重试）：{url}")  # 快速失败 | Fail fast
             response.raise_for_status()  # 其他非 2xx 状态码抛 HTTPError | Raise HTTPError for other non-2xx statuses
             return response  # 返回成功响应 | Return the successful response
-        except httpx.HTTPError as exc:  # 捕获 HTTP 相关异常 | Catch HTTP-related exceptions
+        except httpx.HTTPError as exc:  # 捕获 HTTP 相关异常（仅瞬时错误才会走到这里）| Catch HTTP errors (only transient ones reach here)
             last_error = exc  # 记录本次异常 | Record this exception
             if attempt < MAX_ATTEMPTS:  # 还有重试机会 | If retries remain
                 await asyncio.sleep(2 ** (attempt - 1))  # 指数退避等待 | Exponential backoff sleep
@@ -674,10 +683,15 @@ async def fetch_rows(  # 按来源拉取 K 线并归一化 | Fetch and normalize
                     result=result,  # 累加结果容器 | Accumulating result container
                 )  # 结束 fetch_rest 调用 | End fetch_rest call
         except CustomException as exc:  # 捕获 REST 拉取异常 | Catch REST fetch errors
-            if source == "api":  # api 来源失败时给出可操作的替代建议 | For api source, suggest actionable alternatives
-                raise CustomException(  # 抛出带建议的异常 | Raise error with suggestions
-                    msg=f"{exc.msg}；当前网络可能无法访问币安官方接口，可改用 --source mirror 或 --source archive"  # 替代方案提示 | Alternative-source hint
-                ) from exc  # 保留原异常链 | Chain from the original exception
+            if source == "api":  # api 来源失败时按市场给出可操作的替代建议 | Suggest market-appropriate alternatives for api failures
+                # 公开镜像只支持现货；合约用户若被提示 mirror，改用后只会撞"仅支持现货"，等于二次误导
+                # The mirror serves spot only; telling futures users to try it leads straight to another error
+                hint = (  # 按市场选择建议 | Pick the hint by market
+                    "；合约数据请改用 --source archive（公开镜像不支持合约）"  # 合约只有归档可用 | Archive is the only option for futures
+                    if market == "futures"  # 条件：合约 | Condition: futures
+                    else "；现货可改用 --source mirror 或 --source archive"  # 现货两个替代都可用 | Spot has both alternatives
+                )  # 建议生成结束 | End of hint
+                raise CustomException(msg=f"{exc.msg}{hint}") from exc  # 抛出带市场建议的异常并保留异常链 | Raise with market hint, chained
             raise  # 其他来源直接向上抛出 | Re-raise for other sources
 
     result.rows = merge_rows(clip_rows(result.rows, start_ms, end_ms))  # 先裁剪时间窗再去重合并 | Clip to the time window then deduplicate and merge

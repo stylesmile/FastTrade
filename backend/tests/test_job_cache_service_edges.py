@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
+import app.modules.monitor.cache.browser as B
 from app.core.exceptions import CustomException
 from app.modules.task.cronjob.job.service import JobService
-import app.modules.monitor.cache.browser as B
 
 
 def test_job_service_edges(monkeypatch: pytest.MonkeyPatch) -> None:

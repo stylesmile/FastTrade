@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import pytest
 from types import SimpleNamespace
 
-from app.modules.generator.gencode.crud import GenTableColumnCRUD, GenTableCRUD
+import pytest
+
 from app.modules.generator.gencode import crud as crud_mod
+from app.modules.generator.gencode.crud import GenTableColumnCRUD, GenTableCRUD
 
 
 class _R:

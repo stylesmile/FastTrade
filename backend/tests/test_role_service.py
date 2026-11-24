@@ -201,8 +201,8 @@ async def test_load_roles_duplicate_ids(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 async def test_role_set_permission_empty_roles(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.system.role.schema import RolePermissionSettingSchema
     import app.modules.system.role.service as mod
+    from app.modules.system.role.schema import RolePermissionSettingSchema
     class R:
         def __init__(self,*a): pass
         async def get_list(self,**kw): return []

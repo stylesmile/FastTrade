@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -128,8 +128,8 @@ async def test_dbconsole_api(test_client, auth_headers) -> None:
 
 
 async def test_connection_update_and_missing(test_client) -> None:
-    from app.modules.ops.dbconsole.schema import DbConnectionUpdateSchema
     from app.core.exceptions import CustomException
+    from app.modules.ops.dbconsole.schema import DbConnectionUpdateSchema
     name = _name()
     try:
         async with _db() as db:
@@ -147,7 +147,6 @@ async def test_connection_update_and_missing(test_client) -> None:
 
 
 async def test_dbconsole_edge_branches(test_client) -> None:
-    from app.modules.ops.dbconsole.schema import DbConnectionUpdateSchema
     from app.core.exceptions import CustomException
     name = _name()
     try:
@@ -167,8 +166,8 @@ async def test_dbconsole_edge_branches(test_client) -> None:
 
 
 async def test_dbconsole_mysql_branches(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.ops.dbconsole.schema import DbConnectionCreateSchema
     from app.core.exceptions import CustomException
+    from app.modules.ops.dbconsole.schema import DbConnectionCreateSchema
     name = _name()
     try:
         async with _db() as db:
@@ -184,8 +183,8 @@ async def test_dbconsole_mysql_branches(test_client, monkeypatch: pytest.MonkeyP
 
 
 async def test_connection_duplicate_update(test_client) -> None:
-    from app.modules.ops.dbconsole.schema import DbConnectionUpdateSchema
     from app.core.exceptions import CustomException
+    from app.modules.ops.dbconsole.schema import DbConnectionUpdateSchema
     a = _name(); b = _name()
     try:
         async with _db() as db:
@@ -210,8 +209,8 @@ async def test_connection_errors(test_client) -> None:
 
 
 async def test_dbconsole_probe_fetch_errors(monkeypatch, test_client) -> None:
-    from app.core.exceptions import CustomException
     import app.modules.ops.dbconsole.service as m
+    from app.core.exceptions import CustomException
     name = _name()
     try:
         async with _db() as db:
@@ -233,8 +232,8 @@ async def test_dbconsole_probe_fetch_errors(monkeypatch, test_client) -> None:
 
 
 async def test_dbconsole_timeout_errors(monkeypatch) -> None:
-    from app.core.exceptions import CustomException
     import app.modules.ops.dbconsole.service as m
+    from app.core.exceptions import CustomException
     class Ctx:
         async def __aenter__(self): raise TimeoutError()
         async def __aexit__(self, *a): return False

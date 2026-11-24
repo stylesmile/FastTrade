@@ -97,7 +97,7 @@ async def test_register_create_failed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_change_reset_forget_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.modules.system.user.service as mod
-    from app.modules.system.user.schema import UserChangePasswordSchema, ResetPasswordSchema, UserForgetPasswordSchema
+    from app.modules.system.user.schema import ResetPasswordSchema, UserChangePasswordSchema, UserForgetPasswordSchema
     class U:
         def __init__(self,*a): self.changed=False
         async def get_or_404(self,**kw): return SimpleNamespace(id=1,password="hash",is_superuser=True)
@@ -123,7 +123,7 @@ async def test_change_reset_forget_branches(monkeypatch: pytest.MonkeyPatch) -> 
 
 async def test_change_reset_success(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.modules.system.user.service as mod
-    from app.modules.system.user.schema import UserChangePasswordSchema, ResetPasswordSchema
+    from app.modules.system.user.schema import ResetPasswordSchema, UserChangePasswordSchema
     class U:
         def __init__(self,*a): pass
         async def get_or_404(self,**kw): return SimpleNamespace(id=1,password="hash",is_superuser=False)

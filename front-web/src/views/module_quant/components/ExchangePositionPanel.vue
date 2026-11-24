@@ -1,0 +1,148 @@
+<!-- 交易所账户快照面板：模拟盘（demo-api.binance.com）/ 实盘（api.binance.com）共用 -->
+<template>
+  <div class="flex flex-col gap-4 p-4 [&>*]:shrink-0">
+    <el-alert
+      type="info"
+      show-icon
+      :closable="false"
+      :title="`${label}持仓快照说明`"
+      :description="description"
+    />
+
+    <el-card shadow="never">
+      <template #header>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold">{{ label }}账户持仓（{{ env === "paper" ? "demo-api.binance.com" : "api.binance.com" }}）</span>
+          <div class="flex items-center gap-2">
+            <el-select v-model="keyId" placeholder="自动选择密钥" clearable style="width: 220px" size="small">
+              <el-option v-for="key in keyOptions" :key="key.id" :label="`${key.name}（#${key.id}）`" :value="key.id" />
+            </el-select>
+            <el-button type="primary" size="small" :loading="loading" @click="fetchSnapshot">刷新快照</el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-alert v-if="error" type="error" show-icon :closable="false" :title="error" class="mb-3" />
+      <el-alert v-for="item in snapshot?.warnings ?? []" :key="item" type="warning" show-icon :closable="false" :title="item" class="mb-3" />
+
+      <el-row :gutter="12" class="mb-4">
+        <el-col :span="6">
+          <el-statistic title="未实现盈亏合计" :value="snapshot?.total_unrealized_pnl ?? 0" :precision="4">
+            <template #suffix>
+              <span :class="pnlClass(snapshot?.total_unrealized_pnl ?? 0)">USDT</span>
+            </template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="6">
+          <el-statistic title="合约持仓数" :value="snapshot?.positions.length ?? 0" />
+        </el-col>
+        <el-col :span="6">
+          <el-statistic title="资产种类" :value="snapshot?.balances.length ?? 0" />
+        </el-col>
+        <el-col :span="6">
+          <div class="text-xs text-gray-500">拉取时刻</div>
+          <div class="text-sm">{{ snapshot?.fetched_at ?? "-" }}</div>
+        </el-col>
+      </el-row>
+
+      <div class="mb-2 font-semibold">合约持仓</div>
+      <el-table :data="snapshot?.positions ?? []" v-loading="loading" border stripe size="small">
+        <el-table-column prop="symbol" label="合约" min-width="120" />
+        <el-table-column label="方向" width="80">
+          <template #default="{ row }">
+            <el-tag :type="row.side === 'long' ? 'danger' : 'success'" size="small">
+              {{ row.side === "long" ? "多头" : "空头" }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="qty" label="数量" width="110" />
+        <el-table-column prop="entry_price" label="开仓均价" width="120" />
+        <el-table-column prop="mark_price" label="标记价" width="120" />
+        <el-table-column label="未实现盈亏" width="130">
+          <template #default="{ row }">
+            <span :class="pnlClass(row.unrealized_pnl)">{{ row.unrealized_pnl }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="leverage" label="杠杆" width="80" />
+        <el-table-column prop="liquidation_price" label="强平价" width="120" />
+        <el-table-column prop="margin" label="保证金" width="120" />
+      </el-table>
+
+      <div class="mt-4 mb-2 font-semibold">资产余额</div>
+      <el-table :data="snapshot?.balances ?? []" v-loading="loading" border stripe size="small">
+        <el-table-column prop="asset" label="资产" width="120" />
+        <el-table-column prop="free" label="可用" min-width="120" />
+        <el-table-column prop="locked" label="冻结" min-width="120" />
+        <el-table-column prop="total" label="合计" min-width="120" />
+      </el-table>
+
+      <div v-if="snapshot" class="mt-3 text-xs text-gray-500">
+        数据来源：{{ snapshot.base_url }} ｜ 使用密钥：{{ snapshot.key_name }}（#{{ snapshot.key_id }}）
+      </div>
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { createAccountApi, type ExchangeAccountSnapshot, type ExchangeKey } from "@api/module_quant/account.ts";
+
+const props = defineProps<{
+  /** 环境：paper-模拟盘（demo-api.binance.com），live-实盘（api.binance.com） */
+  env: "paper" | "live";
+  /** 接口前缀，如 /quant */
+  apiPath: string;
+  /** 显示名称，如 模拟盘 / 实盘 */
+  label: string;
+}>();
+
+const api = createAccountApi(props.apiPath);
+
+const snapshot = ref<ExchangeAccountSnapshot | null>(null);
+const keyOptions = ref<ExchangeKey[]>([]);
+const keyId = ref<number | undefined>(undefined);
+const loading = ref(false);
+const error = ref("");
+
+const description = computed(
+  () =>
+    props.env === "paper"
+      ? "从 demo-api.binance.com（余额）与 demo-fapi.binance.com（合约持仓）拉取模拟盘账户快照（只读，不下单）。密钥在 https://demo.binance.com 模拟交易的 API 密钥管理页创建；多把密钥时优先选 extra_config.env=paper 的那把。"
+      : "从 api.binance.com（余额）与 fapi.binance.com（合约持仓）拉取实盘账户快照（只读，不下单）。需配置实盘 API Key/Secret（只授予读取权限）；多把密钥时优先选 extra_config.env=live 的那把。",
+);
+
+/** 涨红跌绿：正盈亏红色、负盈亏绿色 */
+const pnlClass = (value: number) => (value > 0 ? "text-red-500" : value < 0 ? "text-green-500" : "");
+
+const fetchSnapshot = async () => {
+  loading.value = true;
+  error.value = "";
+  try {
+    const { data } = await api.exchangePositions(props.env, keyId.value);
+    snapshot.value = data?.data ?? null;
+    if (!snapshot.value) error.value = "未返回快照数据";
+  } catch (e: unknown) {
+    snapshot.value = null;
+    // 拦截器可能 reject 响应对象（业务错误在 e.data.msg）或 Error（文案在 e.message）
+    // The interceptor may reject either the response envelope (msg at e.data.msg) or an Error (e.message).
+    const raw = e as { data?: { msg?: string }; msg?: string; message?: string };
+    error.value = raw?.data?.msg || raw?.msg || raw?.message || "拉取失败，请检查密钥配置";
+  } finally {
+    loading.value = false;
+  }
+};
+
+const fetchKeys = async () => {
+  try {
+    const { data } = await api.keys();
+    keyOptions.value = (data?.data ?? []).filter((item) => item.has_api_key && item.has_api_secret);
+  } catch {
+    keyOptions.value = [];
+  }
+};
+
+onMounted(async () => {
+  await fetchKeys();
+  await fetchSnapshot();
+});
+</script>

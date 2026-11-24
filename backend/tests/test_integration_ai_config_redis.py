@@ -8,6 +8,7 @@ import uuid
 import pytest
 from redis.asyncio import Redis
 
+from app.modules.ai.chat.schema import AiModelConfigSchema
 from app.modules.ai.chat.service import (
     _ai_model_active_key,
     _ai_model_items_key,
@@ -19,7 +20,6 @@ from app.modules.ai.chat.service import (
     set_active_model_config,
     update_user_model_config,
 )
-from app.modules.ai.chat.schema import AiModelConfigSchema
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_INTEGRATION") != "1",

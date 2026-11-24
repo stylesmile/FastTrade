@@ -121,8 +121,9 @@ def test_s3_validation_errors() -> None:
 def test_s3_upload_download_delete(monkeypatch: pytest.MonkeyPatch) -> None:
     a=_a()
     a._multipart_settings=lambda: (5*1024*1024, 2, True)
-    import app.modules.task.storage.core.s3_adapter as mod
     from types import SimpleNamespace
+
+    import app.modules.task.storage.core.s3_adapter as mod
     monkeypatch.setattr(mod, "boto_transfer", SimpleNamespace(TransferConfig=lambda **kw: kw))
     assert a._sync_upload("/tmp/a", "a") == "a"
     assert a._sync_download("a", "/tmp/a") == "/tmp/a"
@@ -197,8 +198,9 @@ def test_s3_mkdir_rmdir() -> None:
 def test_s3_operation_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     a=_a()
     a._multipart_settings=lambda: (1,1,True)
-    import app.modules.task.storage.core.s3_adapter as mod
     from types import SimpleNamespace
+
+    import app.modules.task.storage.core.s3_adapter as mod
     monkeypatch.setattr(mod,"boto_transfer",SimpleNamespace(TransferConfig=lambda **kw: kw))
     for name in ("upload_file","download_file","delete_object","list_buckets","generate_presigned_url"):
         def fail(*args,**kw): raise RuntimeError("x")

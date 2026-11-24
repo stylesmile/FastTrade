@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import jwt
 import pytest
 
-from app.core.exceptions import CustomException
 import app.core.security as S
+from app.core.exceptions import CustomException
 
 
 def test_decode_token_edges(monkeypatch: pytest.MonkeyPatch) -> None:

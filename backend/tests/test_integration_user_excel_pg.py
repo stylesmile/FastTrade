@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from io import BytesIO
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from fastapi import UploadFile
@@ -90,6 +90,7 @@ async def test_import_missing_header(test_client) -> None:
 
 async def test_user_import_api(test_client, auth_headers) -> None:
     from io import BytesIO
+
     from openpyxl import Workbook
     async with _db() as db:
         dept_id = (await db.execute(text("SELECT id FROM sys_dept LIMIT 1"))).scalar_one_or_none()

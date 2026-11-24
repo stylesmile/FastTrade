@@ -11,7 +11,7 @@ from app.core.permission import Permission
 
 
 def test_row_and_transform() -> None:
-    from sqlalchemy import create_engine, select, literal
+    from sqlalchemy import create_engine, literal, select
     e = create_engine("sqlite://")
     with e.connect() as c:
         row = c.execute(select(literal(1), literal(2))).first()

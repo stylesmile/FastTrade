@@ -31,7 +31,6 @@ async def _next(req):
 async def test_request_log_default_and_demo(monkeypatch: pytest.MonkeyPatch) -> None:
     mw = _mw()
     assert await mw.dispatch(Req(redis=None), _next) is not None
-    from app.common.enums import SysParamKey
     vals = [
         json.dumps({"status": 0, "config_value": "true"}),
         json.dumps({"status": 0, "config_value": "[]"}),

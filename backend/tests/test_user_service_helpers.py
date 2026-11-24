@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
-from types import SimpleNamespace
 from openpyxl import load_workbook
-from starlette.datastructures import UploadFile
 
 from app.core.exceptions import CustomException
 from app.modules.system.user.service import UserService

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
-from app.config.setting import settings
 import app.core.ap_scheduler as S
+from app.config.setting import settings
 
 
 def test_setting_uri_edges(monkeypatch: pytest.MonkeyPatch) -> None:

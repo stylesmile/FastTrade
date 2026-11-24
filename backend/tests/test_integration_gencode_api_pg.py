@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -70,9 +70,9 @@ async def test_gencode_api(test_client, auth_headers) -> None:
 
 
 async def test_gencode_output_api(test_client, auth_headers, tmp_path, monkeypatch) -> None:
+    import app.modules.generator.gencode.service as svc_mod
     from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    import app.modules.generator.gencode.service as svc_mod
     table = _name(); func = f"IT Out {table}"
     root = tmp_path / "repo"; (root / "backend" / "app" / "plugin").mkdir(parents=True)
     monkeypatch.setattr(svc_mod, "BASE_DIR", root / "backend")

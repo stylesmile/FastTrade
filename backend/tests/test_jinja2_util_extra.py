@@ -39,7 +39,7 @@ def test_db_type_and_dicts() -> None:
 
 
 def test_schema_model_imports_and_context() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     table = GenTableOutSchema(table_name="demo", class_name="Demo", package_name="module_demo", module_name="demo", business_name="demo", function_name="Demo", columns=[GenTableColumnSchema(column_name="id", column_type="int", is_pk=True, html_type="input")])
     schemas = J.get_schema_import_list(table)
     models = J.get_model_import_list(table)
@@ -47,7 +47,7 @@ def test_schema_model_imports_and_context() -> None:
 
 
 def test_schema_import_branches() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     cols = [
         GenTableColumnSchema(column_name="id", column_type="int", is_pk=True, html_type="input"),
         GenTableColumnSchema(column_name="status", column_type="varchar(10)", html_type="select", dict_type="sys_status"),
@@ -61,7 +61,7 @@ def test_schema_import_branches() -> None:
 
 
 def test_import_lists_datetime_decimal_sub() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     cols = [
         GenTableColumnSchema(column_name="a", column_type="datetime", python_type="datetime"),
         GenTableColumnSchema(column_name="b", column_type="date", python_type="date"),
@@ -93,9 +93,9 @@ def test_all_template_file_names() -> None:
 
 
 def test_env_errors_and_sanitizers() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
-    from app.core.exceptions import CustomException
     import pytest
+
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     with pytest.raises(Exception):
         J.get_template("no_such_template.j2")
     assert J.business_name_to_path(None) is not None
@@ -107,7 +107,7 @@ def test_env_errors_and_sanitizers() -> None:
 
 
 def test_more_branches() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     assert J.normalize_db_column_type_for_mapping("VARCHAR(10) COLLATE utf8 UNSIGNED") == "VARCHAR(10)"
     assert J.normalize_db_column_type_for_mapping("INT UNSIGNED") == "INT"
     assert J.business_name_to_slug("a/b") == "b"
@@ -124,7 +124,8 @@ def test_more_branches() -> None:
 
 def test_more_jinja_errors() -> None:
     import pytest
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     assert J.business_name_to_slug(None) == "entity"
     assert J.business_name_to_slug("/") == "entity"
     assert J.business_name_to_slug("9a") == "_9a"

@@ -36,7 +36,6 @@ async def test_init_data_existing_rows_skipped(monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_create_dict_data_objs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.system.dict.model import DictDataModel
     class DB:
         async def execute(self,*a,**k): return _Result(rows=[("k", 1)])
     objs = await InitializeData._InitializeData__create_dict_data_objs(DB(), [{"dict_type":"k","dict_label":"x"},{"dict_type":"missing"},{"dict_type":1}])

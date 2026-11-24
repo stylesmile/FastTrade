@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from fastapi import APIRouter, FastAPI, Form
 from fastapi.responses import Response
 from fastapi.testclient import TestClient

@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 import app.modules.ai.chat.crud as C
-from app.core.exceptions import CustomException
-
 
 
 def test_row_session_name() -> None:

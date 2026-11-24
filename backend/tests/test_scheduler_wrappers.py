@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from types import SimpleNamespace
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,7 +12,7 @@ import app.core.ap_scheduler as S
 class Job:
     def __init__(self, jid="1"):
         self.id = jid
-        self.next_run_time = datetime.now(timezone.utc)
+        self.next_run_time = datetime.now(UTC)
         self.trigger = "cron"
         self.func = lambda: None
         self.name = "j"

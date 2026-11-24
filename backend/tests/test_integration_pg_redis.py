@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
-from contextlib import asynccontextmanager
-from typing import AsyncIterator
-
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -106,6 +105,7 @@ async def test_redis_real_roundtrip() -> None:
 
 async def test_crud_real_roundtrip_and_explicit_null(test_client) -> None:
     from types import SimpleNamespace
+
     from app.core.base_crud import CRUDBase
     from app.modules.system.user.model import UserModel
     from app.modules.system.user.schema import UserUpdateSchema

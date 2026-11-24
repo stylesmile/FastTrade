@@ -22,6 +22,9 @@ export const QuantFuturesAPI = {
   backtests(params: { limit?: number } = {}) {
     return request<ApiResponse<MarketBacktest[]>>({ url: `${API_PATH}/backtests`, method: "get", params });
   },
+  deleteBacktest(id: number) {
+    return request<ApiResponse<null>>({ url: `${API_PATH}/backtest/${id}`, method: "delete" });
+  },
   createLive(body: MarketLiveForm) {
     return request<ApiResponse<MarketLive>>({ url: `${API_PATH}/live`, method: "post", data: body });
   },

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
+import app.core.dependencies as D
 import app.modules.generator.gencode.gen_util as G
 from app.core.exceptions import CustomException
-import app.core.dependencies as D
 
 
 def test_type_helpers() -> None:
@@ -51,8 +51,8 @@ async def test_authenticate_session_guards(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_gen_util_column_init(monkeypatch) -> None:
-    from app.modules.generator.gencode.schema import GenTableColumnSchema
     import app.modules.generator.gencode.gen_util as G
+    from app.modules.generator.gencode.schema import GenTableColumnSchema
     for db in ("mysql", "postgres"):
         monkeypatch.setattr(G.settings, "DATABASE_TYPE", db)
         c = GenTableColumnSchema(column_name="g", column_type="geometry", python_type="")

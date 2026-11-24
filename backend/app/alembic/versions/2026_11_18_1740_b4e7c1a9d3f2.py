@@ -9,16 +9,16 @@ Create Date: 2026-11-18 17:40:00.000000
 - 为回测记录增加 market 列，并按其交易对命中的数据集回填。
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b4e7c1a9d3f2"
-down_revision: Union[str, None] = "903a127afd4d"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "903a127afd4d"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 DATASET_TABLE = "quant_web3_dataset"
 BACKTEST_TABLE = "quant_web3_backtest"

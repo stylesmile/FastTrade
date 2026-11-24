@@ -31,6 +31,18 @@ dist/
 .vscode/
 .DS_Store
 
+# 测试临时产物（pytest 临时库 / 调试日志，非代码改动）
+backend/tmp*.db
+backend/tmp*.db-shm
+backend/tmp*.db-wal
+backend/tmp*.txt
+backend/tmp*.log
+backend/pytest-of-Administrator/
+
+# 本地工具数据（IDE 插件 / 助手工作记忆，非项目代码）
+.openidea/
+.workbuddy/
+
 # 量化下载数据（策略代码仍然纳入版本管理）
 user_data/data/**
 !user_data/data/.gitkeep

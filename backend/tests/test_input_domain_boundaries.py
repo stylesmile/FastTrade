@@ -12,7 +12,6 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.exceptions import CustomException
-
 from app.modules.system.dept.schema import DeptCreateSchema
 from app.modules.system.menu.schema import MenuCreateSchema
 from app.modules.system.notice.schema import NoticeCreateSchema

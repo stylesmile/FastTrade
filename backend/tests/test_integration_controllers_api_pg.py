@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+
 from app.config.setting import settings
-from sqlalchemy import text
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="需要真实 PostgreSQL")
 
@@ -32,9 +33,10 @@ def _name() -> str:
 
 
 async def _clean(sql: str, value: str) -> None:
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:
         async with e.begin() as c:
@@ -97,6 +99,7 @@ async def test_version_controller(test_client, auth_headers) -> None:
 
 async def test_gencode_controller(test_client, auth_headers) -> None:
     import uuid
+
     from sqlalchemy import text
     table = f"it_genapi_{uuid.uuid4().hex[:8]}"
     paths = test_client.get("/openapi.json").json()["paths"]

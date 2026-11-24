@@ -197,3 +197,25 @@ async def get_backtest(db: AsyncSession, backtest_id: int) -> QuantBacktestModel
     if obj is None or obj.is_deleted:  # 记录不存在或已软删除 | Record missing or soft-deleted
         raise CustomException(msg="回测记录不存在")  # 抛业务异常 | Raise a business exception
     return obj  # 返回记录 | Return the record
+
+
+async def delete_backtest(db: AsyncSession, backtest_id: int) -> None:
+    """软删除单条回测记录 | Soft-delete one backtest record.
+
+    目的 | Purpose:
+        回测结果不再展示时只置 is_deleted，保留数据以便追溯；list/get 会过滤软删除记录。
+        Mark is_deleted instead of physically deleting, so results stay auditable and list/get hide them.
+
+    参数 | Args:
+        db (AsyncSession): 异步数据库会话 | Async database session.
+        backtest_id (int): 回测记录 ID | Backtest record ID.
+
+    返回 | Returns:
+        None: 无显式返回值 | No explicit return value.
+
+    异常 | Raises:
+        CustomException: 记录不存在或已删除时抛出 | Raised when the record is missing or already deleted.
+    """
+    obj = await get_backtest(db, backtest_id)  # 复用查询校验（不存在/已删除会抛异常）| Reuse lookup validation
+    obj.is_deleted = True  # 置软删除标记 | Set the soft-delete flag
+    await db.commit()  # 提交事务 | Commit the transaction

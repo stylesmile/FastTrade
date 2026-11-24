@@ -58,7 +58,9 @@ async def test_generate_code_success(tmp_path, monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_batch_gen_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    import io, zipfile
+    import io
+    import zipfile
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     table = GenTableOutSchema(id=1, table_name="demo", sub=False)
     s = GenTableService.__new__(GenTableService); s.auth=object(); s.db=object()
@@ -102,8 +104,9 @@ async def test_batch_gen_code_all_failed(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 async def test_batch_gen_code_sub_table(monkeypatch: pytest.MonkeyPatch) -> None:
-    import io, zipfile
-    from types import SimpleNamespace
+    import io
+    import zipfile
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     sub=GenTableOutSchema(id=2,table_name="sub")
     table=GenTableOutSchema(id=1,table_name="demo",sub=True,sub_table_name="sub")

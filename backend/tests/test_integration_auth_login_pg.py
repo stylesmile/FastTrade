@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 import pytest
 from redis.asyncio import Redis
@@ -111,9 +111,9 @@ async def test_login_success(test_client, monkeypatch: pytest.MonkeyPatch) -> No
             assert auth.user.id == uid
             from app.core.security import decode_access_token
             sid = decode_access_token(out.access_token).sub
-            from app.core.exceptions import CustomException
-            from app.core.dependencies import _authenticate
             from app.common.enums import RedisInitKeyConfig
+            from app.core.dependencies import _authenticate
+            from app.core.exceptions import CustomException
             await r.delete(f"{RedisInitKeyConfig.USER_SESSION.key}:{sid}")
             with pytest.raises(CustomException):
                 await _authenticate(out.access_token, db, r)
@@ -151,8 +151,8 @@ async def test_refresh_invalid_tokens(test_client, monkeypatch: pytest.MonkeyPat
             out = await LoginService.authenticate_user(_req(), r, _form(username, "Abc123!x"), db)
             with pytest.raises(CustomException):
                 await LoginService.refresh_token(db, r, out.access_token)
-            from app.core.security import decode_access_token
             from app.common.enums import RedisInitKeyConfig
+            from app.core.security import decode_access_token
             sid = decode_access_token(out.refresh_token).sub
             await r.delete(f"{RedisInitKeyConfig.USER_SESSION.key}:{sid}")
             with pytest.raises(CustomException):

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -134,6 +134,7 @@ async def test_ticket_batch_and_export(test_client) -> None:
 
 async def test_ticket_transition_permissions(test_client) -> None:
     from types import SimpleNamespace
+
     from app.core.exceptions import CustomException
     async with _db() as db:
         auth = SimpleNamespace(user=SimpleNamespace(id=99, is_superuser=False))

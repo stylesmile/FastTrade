@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -153,7 +153,9 @@ async def test_transfer_canceled(test_client, tmp_path, monkeypatch: pytest.Monk
 
 async def test_transfer_service_create_local(test_client, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     from io import BytesIO
+
     from fastapi import UploadFile
+
     from app.modules.task.storage.transfer.schema import TransferTargetSchema, TransferTaskCreateSchema
     from app.modules.task.storage.transfer.service import StorageTransferService
     name = _name(); root = tmp_path / name; root.mkdir()

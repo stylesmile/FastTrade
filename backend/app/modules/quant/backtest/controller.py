@@ -14,7 +14,7 @@ from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommi
 from app.core.router_class import OperationLogRoute  # 导入带操作日志的自定义路由类 | Import the custom route class with operation logging
 
 from ..schema import QuantBacktestCreateSchema, QuantBacktestOutSchema  # 导入回测请求/响应模型 | Import backtest request/response schemas
-from .service import create_backtests, get_backtest, list_backtests  # 导入回测服务函数 | Import backtest service functions
+from .service import create_backtests, delete_backtest, get_backtest, list_backtests  # 导入回测服务函数 | Import backtest service functions
 
 QuantBacktestRouter = APIRouter(route_class=OperationLogRoute, prefix="/backtest", tags=["量化-回测"])  # 创建回测路由器，带操作日志、前缀与标签 | Create the backtest router with logging, prefix and tags
 
@@ -94,3 +94,27 @@ async def get_quant_backtest_controller(  # 查询回测详情控制器 | Backte
     """
     obj = await get_backtest(db, backtest_id)  # 调用服务按 ID 查询 | Call the service to fetch by ID
     return SuccessResponse(data=QuantBacktestOutSchema.model_validate(obj), msg="查询成功")  # 转成响应模型并返回 | Convert to response model and return
+
+
+@QuantBacktestRouter.delete(  # 注册 DELETE 路由：软删除回测记录 | Register DELETE route: soft-delete a backtest record
+    "/delete/{backtest_id}",  # 带路径参数的相对路径 | Relative path with a path parameter
+    summary="删除回测记录",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[None],  # 响应模型：无 data | Response model: no data
+)
+async def delete_quant_backtest_controller(  # 删除回测记录控制器 | Delete backtest record controller
+    backtest_id: int,  # 路径参数：回测记录 ID | Path parameter: backtest record ID
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:backtest:delete"]))],  # 认证信息，需 backtest:delete 权限 | Auth info, requires backtest:delete permission
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 数据库会话（service 自行提交）| DB session (service commits itself)
+):
+    """软删除单条回测记录 | Soft-delete a single backtest record.
+
+    参数 | Args:
+        backtest_id (int): 回测记录 ID | Backtest record ID.
+        auth (AuthSchema): 当前用户信息 | Current user info.
+        db (AsyncSession): 数据库会话 | Database session.
+
+    返回 | Returns:
+        ResponseSchema: 删除成功响应 | Deletion success response.
+    """
+    await delete_backtest(db, backtest_id)  # 调用服务执行软删除 | Call the service to soft-delete
+    return SuccessResponse(msg="删除成功")  # 返回结果 | Return the result

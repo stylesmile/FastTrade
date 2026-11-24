@@ -88,7 +88,7 @@ async def test_preview_code_missing_and_render(monkeypatch: pytest.MonkeyPatch) 
 
 async def test_gen_table_queries(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.modules.generator.gencode.service as mod
-    from app.modules.generator.gencode.schema import GenTableColumnOutSchema, GenTableOutSchema, GenTableQueryParam
+    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableQueryParam
     table = GenTableOutSchema(id=1, table_name="demo")
     class C:
         def __init__(self, *a): pass
@@ -158,7 +158,7 @@ async def test_write_plugin_migration(monkeypatch: pytest.MonkeyPatch) -> None:
     import alembic.command as cmd
     import alembic.config as cfg
     import alembic.script as script
-    import app.modules.generator.gencode.service as mod
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     calls=[]
     class C:
@@ -175,8 +175,10 @@ async def test_write_plugin_migration(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_write_plugin_migration_multiple_heads(monkeypatch: pytest.MonkeyPatch) -> None:
-    import alembic.command as cmd, alembic.config as cfg, alembic.script as script
-    import app.modules.generator.gencode.service as mod
+    import alembic.command as cmd
+    import alembic.config as cfg
+    import alembic.script as script
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     class C:
         def __init__(self,*a): pass
@@ -205,6 +207,7 @@ async def test_package_directory_menu(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_assert_parent_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     import app.modules.generator.gencode.service as mod
     s=GenTableService.__new__(GenTableService); s.auth=object(); s.db=object()
     await s._assert_parent_menu_is_catalog(None)
@@ -227,6 +230,7 @@ async def test_assert_parent_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_effective_package_name(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     import app.modules.generator.gencode.service as mod
     s=GenTableService.__new__(GenTableService); s.auth=object(); s.db=object()
     assert await s._effective_package_name(None,"demo") == "module_demo"
@@ -290,8 +294,10 @@ async def test_delete_gen_table_failure(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 async def test_write_plugin_migration_no_heads(monkeypatch: pytest.MonkeyPatch) -> None:
-    import alembic.command as cmd, alembic.config as cfg, alembic.script as script
-    import app.modules.generator.gencode.service as mod
+    import alembic.command as cmd
+    import alembic.config as cfg
+    import alembic.script as script
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     calls=[]
     class C:
@@ -465,7 +471,10 @@ async def test_sync_db_preserve_and_sub(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 async def test_write_plugin_migration_success(monkeypatch: pytest.MonkeyPatch) -> None:
-    import alembic.command as cmd, alembic.config as cfg, alembic.script as script
+    import alembic.command as cmd
+    import alembic.config as cfg
+    import alembic.script as script
+
     from app.modules.generator.gencode.schema import GenTableOutSchema
     calls=[]
     class C:
@@ -481,7 +490,6 @@ async def test_write_plugin_migration_success(monkeypatch: pytest.MonkeyPatch) -
 
 
 async def test_update_gen_table_exceptions(monkeypatch: pytest.MonkeyPatch) -> None:
-    import app.modules.generator.gencode.service as mod
     from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableSchema
     s=GenTableService.__new__(GenTableService); s.auth=object(); s.db=object()
     async def one(i): return GenTableOutSchema(id=1,table_name="d")
@@ -524,7 +532,7 @@ async def test_hydrate_sub_config_missing_fk(monkeypatch: pytest.MonkeyPatch) ->
 
 
 async def test_hydrate_sub_fallback_columns(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     class C:
         def __init__(self,*a): pass
         async def get_gen_table_by_name(self,*a,**k): return None
@@ -539,7 +547,7 @@ async def test_hydrate_sub_fallback_columns(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 async def test_hydrate_sub_config_valid(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     class M:
         id=1; table_name="s"; table_comment="S"; class_name="S"; package_name="p"; module_name="m"; business_name="b"; function_name="F"
         columns=[GenTableColumnSchema(column_name="m_id", column_type="int")]
@@ -567,7 +575,7 @@ def test_sync_preview_diff() -> None:
 
 
 async def test_hydrate_sub_fallback_errors() -> None:
-    from app.modules.generator.gencode.schema import GenTableOutSchema, GenTableColumnSchema
+    from app.modules.generator.gencode.schema import GenTableColumnSchema, GenTableOutSchema
     svc = object.__new__(GenTableService)
     t = GenTableOutSchema(table_name="m", sub_table_name="s", sub_table_fk_name="m_id")
     async def boom(_): raise RuntimeError("db down")

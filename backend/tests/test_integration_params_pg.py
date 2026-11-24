@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from redis.asyncio import Redis
@@ -128,11 +128,13 @@ async def test_get_init_cache_with_config(test_client) -> None:
 
 async def test_params_service_guards(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     from sqlalchemy import text
+
+    import app.modules.system.params.service as m
     from app.core.exceptions import CustomException
     from app.modules.system.params.schema import ParamsUpdateSchema
     from app.modules.system.params.service import ParamsService
-    import app.modules.system.params.service as m
     async with _db() as db:
         row = (await db.execute(text("SELECT id, config_key, config_name FROM sys_param LIMIT 1"))).first()
     assert row is not None

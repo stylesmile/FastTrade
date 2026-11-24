@@ -165,6 +165,10 @@ WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant me
               "module_quant/key/index", "ri:key-2-line", 6, "交易所密钥管理（加密存储）"),  # 密钥页面：组件、图标、排序、描述 | Key page: component, icon, order, description
         _page("web3-量化-持仓", "module_quant:position:query", "QuantPosition", "position",  # 持仓管理页面 | Position management page
               "module_quant/position/index", "ri:briefcase-2-line", 7, "持仓登记与校正"),  # 持仓页面：组件、图标、排序、描述 | Position page: component, icon, order, description
+        _page("web3-量化-模拟盘持仓", "module_quant:position:query", "QuantPaperPosition", "paper-position",  # 模拟盘持仓快照 | Paper account snapshot page
+              "module_quant/paper-position/index", "ri:wallet-3-line", 8, "demo-api/demo-fapi 账户余额与合约持仓"),  # 模拟盘持仓：组件、图标、排序、描述 | Paper position: component, icon, order, description
+        _page("web3-量化-实盘持仓", "module_quant:position:query", "QuantLivePosition", "live-position",  # 实盘持仓快照 | Live account snapshot page
+              "module_quant/live-position/index", "ri:wallet-line", 9, "api.binance.com 账户余额与合约持仓"),  # 实盘持仓：组件、图标、排序、描述 | Live position: component, icon, order, description
     ],  # 子页面列表结束 | End of the child page list
 )  # web3-量化菜单树构造结束 | End of the web3 Quant menu tree
 

@@ -86,7 +86,6 @@ def test_adapter_error_paths() -> None:
             def fail(*a, **k): raise RuntimeError("boom")
             return fail
     a = _adapter(Bad())
-    import pytest
     with pytest.raises(Exception):
         a._sync_upload("/tmp/x", "k")
     with pytest.raises(Exception):
@@ -105,7 +104,6 @@ def test_adapter_error_paths() -> None:
 
 
 def test_adapter_advanced_and_errors(monkeypatch) -> None:
-    import pytest
     from app.core.exceptions import CustomException
     class C:
         def head_object(self, **k): raise RuntimeError("x")

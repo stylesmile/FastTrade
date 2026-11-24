@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from types import SimpleNamespace
+
+import pytest
 
 from app.core.exceptions import CustomException
 from app.modules.system.auth.service import CaptchaService, LoginService
@@ -33,6 +34,7 @@ def test_build_login_out() -> None:
 
 async def test_captcha_state(monkeypatch: pytest.MonkeyPatch) -> None:
     import json
+
     import app.modules.system.auth.service as mod
     class R:
         def __init__(self,v): self.v=v; self.sets=[]

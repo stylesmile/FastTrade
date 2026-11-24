@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -79,8 +79,8 @@ async def test_node_clear(test_client) -> None:
 
 
 async def test_node_execute_errors(test_client) -> None:
-    from app.modules.task.cronjob.node.schema import NodeCreateSchema
     from app.core.exceptions import CustomException
+    from app.modules.task.cronjob.node.schema import NodeCreateSchema
     name = _name()
     try:
         async with _db() as db:
@@ -97,8 +97,8 @@ async def test_node_execute_errors(test_client) -> None:
 
 
 async def test_node_duplicate_and_missing(test_client) -> None:
-    from app.modules.task.cronjob.node.schema import NodeCreateSchema
     from app.core.exceptions import CustomException
+    from app.modules.task.cronjob.node.schema import NodeCreateSchema
     name = _name()
     try:
         async with _db() as db:
@@ -152,6 +152,7 @@ async def test_cron_node_api(test_client, auth_headers) -> None:
 
 async def test_cron_job_control_routes(test_client, auth_headers, monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import AsyncMock, MagicMock
+
     import app.modules.task.cronjob.job.controller as c
     for name in ("start_scheduler", "shutdown_scheduler"):
         monkeypatch.setattr(c.JobService, name, staticmethod(AsyncMock()))

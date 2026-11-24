@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -171,8 +171,8 @@ async def test_sync_preview_with_sub(test_client) -> None:
 
 
 async def test_create_table_guards(test_client) -> None:
-    from app.modules.generator.gencode.service import GenTableService
     from app.core.exceptions import CustomException
+    from app.modules.generator.gencode.service import GenTableService
     async with _db() as db:
         svc = GenTableService(_auth(), db)
         with pytest.raises(CustomException):
@@ -188,9 +188,9 @@ async def test_create_table_guards(test_client) -> None:
 
 
 async def test_create_table_more_guards(test_client) -> None:
+    from app.core.exceptions import CustomException
     from app.modules.generator.gencode.schema import GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    from app.core.exceptions import CustomException
     existing = _name(); tmp_table = _name()
     try:
         async with _db() as db:
@@ -212,9 +212,9 @@ async def test_create_table_more_guards(test_client) -> None:
 
 
 async def test_preview_render_error(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.modules.generator.gencode.jinja2_template_util as j
     from app.modules.generator.gencode.schema import GenTableSchema
     from app.modules.generator.gencode.service import GenTableService
-    import app.modules.generator.gencode.jinja2_template_util as j
     name = _name()
     async with _db() as db:
         obj = await GenTableCRUD(_auth(), db).add_gen_table(GenTableSchema(table_name=name, class_name="X", package_name="module_it", module_name="it", business_name="x", function_name="X"))

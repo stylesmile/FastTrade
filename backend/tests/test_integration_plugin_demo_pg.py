@@ -56,6 +56,7 @@ def test_demo_import_export(test_client, auth_headers) -> None:
 
 def test_demo_import(test_client, auth_headers) -> None:
     from io import BytesIO
+
     from openpyxl import Workbook
     base = _base(test_client)
     wb = Workbook(); ws = wb.active
@@ -75,6 +76,7 @@ def test_demo_import(test_client, auth_headers) -> None:
 
 def _xlsx(rows, headers) -> bytes:
     from io import BytesIO
+
     from openpyxl import Workbook
     wb = Workbook(); ws = wb.active; ws.append(headers)
     for r in rows: ws.append(r)
@@ -92,14 +94,16 @@ def test_demo_import_errors(test_client, auth_headers) -> None:
 
 
 def test_demo_service_errors(test_client, auth_headers) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     from app.core.exceptions import CustomException
     from app.modules.task.storage.node.service import StorageNodeService  # noqa: F401
-    from app.plugin.module_example.demo.schema import DemoCreateSchema, DemoUpdateSchema
+    from app.plugin.module_example.demo.schema import DemoUpdateSchema
     from app.plugin.module_example.demo.service import DemoService
-    import asyncio
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-    from sqlalchemy.pool import NullPool
-    from app.config.setting import settings
     auth = __import__("types").SimpleNamespace(user=__import__("types").SimpleNamespace(id=0))
     async def run():
         e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
@@ -122,14 +126,15 @@ def test_demo_service_errors(test_client, auth_headers) -> None:
 
 
 def test_demo_service_export_import_errors(test_client) -> None:
-    from io import BytesIO
-    from fastapi import UploadFile
-    from app.core.exceptions import CustomException
-    from app.plugin.module_example.demo.service import DemoService
     import asyncio
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+    from io import BytesIO
+
+    from fastapi import UploadFile
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
+
     from app.config.setting import settings
+    from app.plugin.module_example.demo.service import DemoService
     auth = __import__("types").SimpleNamespace(user=__import__("types").SimpleNamespace(id=0))
     async def run():
         e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
@@ -147,13 +152,15 @@ def test_demo_service_export_import_errors(test_client) -> None:
 
 
 def test_demo_service_crud_errors(test_client) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
+    from app.core.exceptions import CustomException
     from app.plugin.module_example.demo.schema import DemoCreateSchema, DemoUpdateSchema
     from app.plugin.module_example.demo.service import DemoService
-    from app.core.exceptions import CustomException
-    import asyncio
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-    from sqlalchemy.pool import NullPool
-    from app.config.setting import settings
     name = "it_dup_demo"
     auth = __import__("types").SimpleNamespace(user=__import__("types").SimpleNamespace(id=0))
     async def run():
@@ -178,15 +185,18 @@ def test_demo_service_crud_errors(test_client) -> None:
 
 
 def test_demo_import_update_branches(test_client) -> None:
-    import asyncio, io
+    import asyncio
+    import io
+    import uuid
+
     from openpyxl import Workbook
-    from starlette.datastructures import UploadFile
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
+    from starlette.datastructures import UploadFile
+
     from app.config.setting import settings
     from app.plugin.module_example.demo.schema import DemoCreateSchema
     from app.plugin.module_example.demo.service import DemoService
-    import uuid
     name = f"it_imp_{uuid.uuid4().hex[:8]}"
     async def run():
         e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool); f = async_sessionmaker(e, expire_on_commit=False)
@@ -210,15 +220,19 @@ def test_demo_import_update_branches(test_client) -> None:
 
 
 def test_demo_update_duplicate_and_import_missing(test_client) -> None:
-    import asyncio, io, uuid
+    import asyncio
+    import io
+    import uuid
+
     from openpyxl import Workbook
-    from starlette.datastructures import UploadFile
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
+    from starlette.datastructures import UploadFile
+
     from app.config.setting import settings
+    from app.core.exceptions import CustomException
     from app.plugin.module_example.demo.schema import DemoCreateSchema, DemoUpdateSchema
     from app.plugin.module_example.demo.service import DemoService
-    from app.core.exceptions import CustomException
     a = f"it_demo_a_{uuid.uuid4().hex[:6]}"; b = f"it_demo_b_{uuid.uuid4().hex[:6]}"
     async def run():
         e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool); f = async_sessionmaker(e, expire_on_commit=False)

@@ -80,7 +80,6 @@ async def test_ensure_oauth_user(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_complete_oauth_login_success(monkeypatch: pytest.MonkeyPatch) -> None:
     import json
-    from types import SimpleNamespace
     class R:
         def __init__(self,*a): self.store={o.STATE_PREFIX+"s": json.dumps({"provider":"github","frontend_redirect":"https://f"})}
         async def get(self,k): return self.store.get(k)

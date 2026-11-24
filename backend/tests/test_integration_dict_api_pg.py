@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+
 from app.config.setting import settings
 
 pytestmark = pytest.mark.skipif(
@@ -40,9 +41,10 @@ def _name() -> str:
 
 
 async def _cleanup(code: str) -> None:
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:
         async with e.begin() as c:
@@ -79,10 +81,9 @@ async def test_dict_api(test_client, auth_headers) -> None:
 
 
 async def test_dict_cache_failures(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.exceptions import CustomException
-    from app.modules.system.dict.service import DictDataService, DictTypeService
-    from app.modules.system.dict.schema import DictTypeCreateSchema
     import app.modules.system.dict.service as m
+    from app.modules.system.dict.schema import DictTypeCreateSchema
+    from app.modules.system.dict.service import DictDataService, DictTypeService
     name = _name()
     class R:
         async def set(self, **k): raise RuntimeError("redis")
@@ -101,10 +102,9 @@ async def test_dict_cache_failures(test_client, monkeypatch: pytest.MonkeyPatch)
 
 
 async def test_dict_service_extra(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.exceptions import CustomException
-    from app.modules.system.dict.service import DictDataService
-    from app.modules.system.dict.schema import DictDataUpdateSchema, DictDataCreateSchema
     import app.modules.system.dict.service as m
+    from app.modules.system.dict.schema import DictDataUpdateSchema
+    from app.modules.system.dict.service import DictDataService
     name = _name()
     try:
         async with _db() as db:
@@ -127,9 +127,9 @@ class R:
 
 
 async def test_dict_init_cache_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.modules.system.dict.service as m
     from app.core.exceptions import CustomException
     from app.modules.system.dict.service import DictDataService
-    import app.modules.system.dict.service as m
     class BadCtx:
         async def __aenter__(self): raise RuntimeError("x")
         async def __aexit__(self, *a): return False

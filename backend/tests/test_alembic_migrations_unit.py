@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib
 
-from alembic import op as real_op
-
 
 class _Batch:
     def __init__(self, calls): self.calls = calls

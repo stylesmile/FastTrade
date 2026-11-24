@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from app.core.sse_manager import SSEConnectionManager
 
 
@@ -66,6 +64,7 @@ async def test_relay_redis_publish() -> None:
 
 async def test_listen_dispatch_and_skip() -> None:
     import json
+
     from app.core.sse_manager import _PROCESS_TOKEN
     m = SSEConnectionManager("it"); q = asyncio.Queue(); m.connect(1, q)
     class PS:

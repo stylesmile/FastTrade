@@ -10,12 +10,6 @@
         </div>
       </template>
       <el-form :model="form" label-width="100px" inline>
-        <el-form-item label="市场">
-          <el-radio-group v-model="market" @change="handleMarketChange">
-            <el-radio-button value="spot">现货</el-radio-button>
-            <el-radio-button value="futures">合约</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
         <el-form-item label="数据集">
           <div class="flex items-center gap-2">
             <el-select
@@ -24,8 +18,8 @@
               filterable
               collapse-tags
               collapse-tags-tooltip
-              placeholder="可多选数据集"
-              style="width: 420px"
+              placeholder="可选择现货与合约数据集（可混选）"
+              style="width: 480px"
             >
               <el-option
                 v-for="item in datasetOptions"
@@ -59,18 +53,17 @@
             :max="125"
             :step="1"
             :precision="0"
-            :disabled="market !== 'futures'"
             style="width: 120px"
           />
-          <span class="ml-2 text-xs text-gray-500">{{ market === 'futures' ? `${form.leverage}x` : '现货固定 1x' }}</span>
+          <span class="ml-2 text-xs text-gray-500">仅合约生效；现货自动按 1x 全额回测</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="running" @click="handleRun">开始回测</el-button>
         </el-form-item>
       </el-form>
       <div class="text-xs text-gray-500">
-        当前市场可选 {{ datasetOptions.length }} 个数据集，已选 {{ selectedIds.length }} 个；每个数据集独立回测并生成一条记录。
-        现货禁止开空且固定 1 倍全额；合约允许开空，杠杆越高保证金占用越少、强平越近。
+        共 {{ datasetOptions.length }} 个数据集（现货与合约均可选择、可混选），已选 {{ selectedIds.length }} 个；每个数据集独立回测并生成一条记录。
+        现货禁止开空且固定 1 倍全额；合约允许开空并使用上方杠杆，杠杆越高保证金占用越少、强平越近。
       </div>
       <div v-if="strategies.length === 0" class="text-xs text-orange-500">
         未发现策略。请在 user_data/strategies 下添加继承 Strategy 的 .py 文件。
@@ -182,9 +175,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="finished_time" label="完成时间" width="170" />
-        <el-table-column label="操作" width="90" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="handleDetail(row.id)">查看</el-button>
+            <el-button v-hasPerm="['module_quant:backtest:delete']" link type="danger" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -213,7 +207,6 @@ import QuantBacktestAPI, {
 } from "@api/module_quant/backtest.ts";
 import QuantDataAPI, { type QuantDatasetTable } from "@api/module_quant/data.ts";
 
-const market = ref<"spot" | "futures">("spot");
 const datasets = ref<QuantDatasetTable[]>([]);
 const selectedIds = ref<number[]>([]);
 const strategies = ref<QuantStrategyTable[]>([]);
@@ -232,8 +225,8 @@ const listLoading = ref(false);
 const recordPage = ref(1);
 const recordPageSize = ref(50);
 
-/** 当前市场的数据集选项。 */
-const datasetOptions = computed(() => datasets.value.filter((item) => (item.market ?? "spot") === market.value));
+/** 全部数据集选项：现货与合约均可选择，label 中标注市场类型供区分。 */
+const datasetOptions = computed(() => datasets.value);
 
 /** 历史记录前端分页，避免一次渲染过多行。 */
 const pagedRecords = computed(() => {
@@ -267,12 +260,7 @@ const formatLeverage = (value?: number | null): string => (value && value > 0 ? 
 const sideText = (side: string): string =>
   ({ buy: "买入", sell: "卖出", sellshort: "开空", buycover: "平空" })[side] ?? side;
 
-/** 切换市场后重置选择，默认选中该市场第一个数据集。 */
-const handleMarketChange = () => {
-  selectedIds.value = datasetOptions.value.length ? [datasetOptions.value[0]!.id] : [];
-};
-
-/** 全选 / 清空当前市场的数据集。 */
+/** 全选 / 清空数据集（现货与合约一并纳入）。 */
 const selectAll = () => {
   selectedIds.value = datasetOptions.value.map((item) => item.id);
 };
@@ -323,8 +311,9 @@ const handleRun = async () => {
       initial_cash: form.value.initial_cash,
       fee_rate: form.value.fee_rate,
       slippage: form.value.slippage,
-      // 杠杆只对合约数据集有意义，现货后端会强制为 1，这里提前收敛避免歧义
-      leverage: market.value === "futures" ? form.value.leverage : 1,
+      // 杠杆对合约数据集生效；后端会按每个数据集的市场自动收敛
+      // （现货强制 1x，合约使用此值），因此混选时统一提交即可。
+      leverage: form.value.leverage,
     });
     results.value = res?.data ?? [];
     activeResultId.value = String(results.value[0]?.id ?? "");
@@ -342,6 +331,27 @@ const handleDetail = async (id: number) => {
   if (!detail) return;
   results.value = [detail];
   activeResultId.value = String(detail.id);
+};
+
+/** 删除历史回测记录（软删除，需二次确认）。 */
+const handleDelete = async (row: Record<string, any>) => {
+  try {
+    await ElMessageBox.confirm(`确定删除回测「${row.name || row.id}」吗？`, "提示", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  await QuantBacktestAPI.delete(row.id);
+  ElMessage.success("删除成功");
+  // 若删除的是当前查看的记录，清空结果面板避免展示已删除数据
+  if (results.value.some((item) => item.id === row.id)) {
+    results.value = results.value.filter((item) => item.id !== row.id);
+    activeResultId.value = String(results.value[0]?.id ?? "");
+  }
+  await fetchRecords();
 };
 
 onMounted(() => {

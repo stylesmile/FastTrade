@@ -21,15 +21,17 @@ def test_sources_targets_empty() -> None:
 
 
 def test_split_empty_edges() -> None:
-    from app.core.exceptions import CustomException
     import pytest
+
+    from app.core.exceptions import CustomException
     with pytest.raises(CustomException, match="连线"):
         WorkflowService._split_graph({})
 
 
 def test_split_graph_valid_duplicate_self() -> None:
-    from app.core.exceptions import CustomException
     import pytest
+
+    from app.core.exceptions import CustomException
     nodes=[{"id":"s","data":{"source_id":1,"source_path":"/a"}},{"id":"t","data":{"source_id":2,"source_path":"/b"}}]
     edges=[{"id":"e1","source":"s","target":"t"},{"id":"e2","source":"s","target":"t"}]
     out=WorkflowService._split_graph({"nodes":nodes,"edges":edges})
@@ -57,8 +59,9 @@ async def test_validate_nodes(monkeypatch) -> None:
 
 async def test_workflow_delete(monkeypatch) -> None:
     import pytest
-    from app.core.exceptions import CustomException
+
     import app.modules.task.storage.workflow.service as mod
+    from app.core.exceptions import CustomException
     calls=[]
     class C:
         def __init__(self,*a): pass
@@ -75,6 +78,7 @@ async def test_workflow_delete(monkeypatch) -> None:
 
 async def test_workflow_queries(monkeypatch) -> None:
     import pytest
+
     from app.core.exceptions import CustomException
     class C:
         def __init__(self,*a): pass

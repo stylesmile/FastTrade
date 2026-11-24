@@ -1,9 +1,15 @@
 """量化币安下载器单元测试：REST 分页、归档规划/解析、落盘路径。"""
 
+import asyncio
 import io
 import zipfile
 from datetime import UTC, datetime
 
+import httpx
+import pytest
+
+from app.core.exceptions import CustomException
+from app.modules.quant.data import binance_download as bd
 from app.modules.quant.data import service
 from app.modules.quant.data.binance_download import (
     FetchResult,
@@ -30,9 +36,11 @@ class FakeResponse:
         self.status_code = status_code
 
     def raise_for_status(self) -> None:
-        """非 2xx 时抛错。"""
+        """非 2xx 时抛 httpx 标准异常，与真实客户端行为一致。"""
         if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
+            request = httpx.Request("GET", "https://example.test/klines")
+            response = httpx.Response(self.status_code, request=request)
+            raise httpx.HTTPStatusError(f"HTTP {self.status_code}", request=request, response=response)
 
     def json(self) -> object:
         """返回模拟 JSON。"""
@@ -85,8 +93,8 @@ def test_normalize_timestamp_by_digit_count() -> None:
 
 def test_parse_archive_csv_with_and_without_header() -> None:
     """现货无表头、合约有表头的归档 CSV 都能解析。"""
-    no_header = "1704067200000000,100,110,90,105,10".encode()
-    with_header = "open_time,open,high,low,close,volume\n1704067200000,100,110,90,105,10".encode()
+    no_header = b"1704067200000000,100,110,90,105,10"
+    with_header = b"open_time,open,high,low,close,volume\n1704067200000,100,110,90,105,10"
     assert parse_archive_csv(no_header)[0]["date"] == "2024-01-01T00:00:00+00:00"
     assert parse_archive_csv(with_header)[0]["close"] == 105.0
 
@@ -186,3 +194,61 @@ async def test_download_target_paths_and_erase(monkeypatch, tmp_path) -> None:
     params = futures.model_copy(update={"erase": True})
     result = await service.download_binance_data(params)
     assert result["row_count"] == 1
+
+
+class StatusClient:
+    """按固定状态码响应的模拟客户端，用于测试 HTTP 错误处理。"""
+
+    def __init__(self, status_code: int) -> None:
+        """保存要返回的状态码。"""
+        self.status_code = status_code
+        self.calls = 0
+
+    async def get(self, url: str, *, params: dict | None = None) -> FakeResponse:
+        """记录调用次数并返回固定状态码。"""
+        self.calls += 1
+        return FakeResponse(status_code=self.status_code)
+
+
+async def test_geo_block_fails_fast_without_retry() -> None:
+    """451 地域封锁是永久性拒绝，不应重试；应给出可操作的替代建议。"""
+    client = StatusClient(451)
+    with pytest.raises(CustomException) as exc:
+        await bd._get(client, "https://fapi.binance.com/fapi/v1/klines")
+    assert client.calls == 1, "451 是永久拒绝，重试没有意义 | 451 is permanent, retrying is pointless"
+    assert "451" in exc.value.msg
+    assert "地域" in exc.value.msg or "访问" in exc.value.msg
+    assert "archive" in exc.value.msg, "必须给出替代数据源 | Must suggest an alternative source"
+
+
+async def test_transient_error_still_retries() -> None:
+    """5xx 瞬时错误仍按次数重试，不能被 451 的快速失败误伤。"""
+    client = StatusClient(503)
+    with pytest.raises(CustomException):
+        await bd._get(client, "https://fapi.binance.com/fapi/v1/klines")
+    assert client.calls == bd.MAX_ATTEMPTS, "瞬时错误应重试到上限 | Transient errors must retry to the cap"
+
+
+def test_api_error_advice_matches_market(monkeypatch: pytest.MonkeyPatch) -> None:
+    """api 源失败时：合约只建议 archive，现货建议 mirror/archive。"""
+    async def fake_get(*args: object, **kwargs: object) -> object:
+        raise CustomException(msg="币安数据请求失败：地域封锁")
+
+    monkeypatch.setattr(bd, "_get", fake_get)
+
+    async def advice(market: str) -> str:
+        try:
+            await bd.fetch_rows(
+                source="api", market=market, symbol="BTCUSDT", interval="5m",
+                start_ms=START, end_ms=END,
+            )
+        except CustomException as exc:
+            return exc.msg
+        raise AssertionError("应抛出异常 | Expected an exception")
+
+    futures_msg = asyncio.run(advice("futures"))
+    assert "archive" in futures_msg
+    assert "mirror" not in futures_msg, "合约不支持镜像，不能误导用户 | Mirror cannot serve futures"
+
+    spot_msg = asyncio.run(advice("spot"))
+    assert "mirror" in spot_msg and "archive" in spot_msg

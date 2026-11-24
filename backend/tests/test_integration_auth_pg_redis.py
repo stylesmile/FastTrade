@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 import pytest
 from redis.asyncio import Redis
@@ -15,9 +15,9 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.pool import NullPool
 from starlette.requests import Request
 
+from app.common.enums import RedisInitKeyConfig
 from app.config.setting import settings
 from app.core.exceptions import CustomException
-from app.common.enums import RedisInitKeyConfig
 from app.modules.system.auth.service import LoginService
 from app.modules.system.user.model import UserModel
 

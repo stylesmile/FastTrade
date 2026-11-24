@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from app.utils.upload_util import UploadUtil
 import pytest
+
+from app.utils.upload_util import UploadUtil
 
 
 def test_get_file_tree(tmp_path) -> None:
@@ -22,7 +23,9 @@ def test_delete_file(tmp_path) -> None:
 
 async def test_upload_file_success(tmp_path, monkeypatch) -> None:
     from io import BytesIO
+
     from fastapi import UploadFile
+
     from app.utils.upload_util import UploadUtil
     monkeypatch.setattr("app.utils.upload_util.settings.UPLOAD_FILE_PATH", tmp_path)
     monkeypatch.setattr(UploadUtil, "validate_file_content_type", staticmethod(lambda *a: True))
@@ -32,7 +35,9 @@ async def test_upload_file_success(tmp_path, monkeypatch) -> None:
 
 async def test_upload_file_resource_path(tmp_path, monkeypatch) -> None:
     from io import BytesIO
+
     from fastapi import UploadFile
+
     from app.utils.upload_util import UploadUtil
     monkeypatch.setattr("app.utils.upload_util.settings.UPLOAD_FILE_PATH", tmp_path)
     monkeypatch.setattr(UploadUtil, "validate_file_content_type", staticmethod(lambda *a: True))
@@ -42,7 +47,9 @@ async def test_upload_file_resource_path(tmp_path, monkeypatch) -> None:
 
 async def test_upload_file_rejects(tmp_path, monkeypatch) -> None:
     from io import BytesIO
+
     from fastapi import UploadFile
+
     from app.core.exceptions import CustomException
     from app.utils.upload_util import UploadUtil
     monkeypatch.setattr("app.utils.upload_util.settings.UPLOAD_FILE_PATH", tmp_path)
@@ -54,6 +61,7 @@ async def test_upload_file_rejects(tmp_path, monkeypatch) -> None:
 
 def test_upload_validators() -> None:
     from types import SimpleNamespace
+
     from app.core.exceptions import CustomException
     assert UploadUtil.get_extension_from_filename("a.PNG") == ".png"
     assert UploadUtil.is_dangerous_extension(".exe") is True

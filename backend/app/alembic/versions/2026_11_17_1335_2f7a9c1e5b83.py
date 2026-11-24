@@ -9,15 +9,15 @@ Create Date: 2026-11-17 13:35:00.000000
 
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
 from sqlalchemy import inspect, text
 
 revision: str = "2f7a9c1e5b83"
-down_revision: Union[str, None] = "d6f54025b384"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "d6f54025b384"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 # 旧表 -> 新表，列清单一致（两代表结构完全相同）
 _TABLES = {

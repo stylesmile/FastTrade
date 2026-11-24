@@ -84,6 +84,7 @@ def test_ai_model_probe_api(test_client, auth_headers, monkeypatch: pytest.Monke
 
 def test_ai_chat_permission_helper() -> None:
     from types import SimpleNamespace
+
     from app.modules.ai.chat.controller import _has_chat_permission
     superuser = SimpleNamespace(user=SimpleNamespace(id=1, is_superuser=True), permissions=[])
     normal = SimpleNamespace(user=SimpleNamespace(id=2, is_superuser=False), permissions=["module_ai:chat:query"])

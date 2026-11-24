@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from types import SimpleNamespace
+
+import pytest
 
 import app.modules.task.cronjob.node.service as mod
 from app.core.exceptions import CustomException

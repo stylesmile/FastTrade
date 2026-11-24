@@ -94,8 +94,8 @@ async def test_menu_parent_scope(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_menu_crud_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.system.menu.schema import MenuCreateSchema, MenuOutSchema, MenuUpdateSchema
     import app.modules.system.menu.service as mod
+    from app.modules.system.menu.schema import MenuCreateSchema, MenuOutSchema, MenuUpdateSchema
     menu = MenuOutSchema(id=1, name="n", type=1, order=1, title="t", status=0, parent_id=None, route_name="n", route_path="/n", component_path="n/index", redirect="/n")
     class M:
         def __init__(self, *a): pass
@@ -205,8 +205,9 @@ async def test_menu_update_missing_parent(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 async def test_dict_init_cache_with_type(monkeypatch: pytest.MonkeyPatch) -> None:
-    import app.modules.system.dict.service as mod
     from types import SimpleNamespace
+
+    import app.modules.system.dict.service as mod
     class S:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
@@ -282,8 +283,8 @@ async def test_menu_scope_parent_missing(monkeypatch: pytest.MonkeyPatch) -> Non
 
 async def test_menu_batch_edges(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.modules.system.menu.service as mod
-    from app.modules.system.menu.schema import MenuCreateSchema, MenuOutSchema, MenuUpdateSchema
     from app.core.base_schema import BatchSetAvailable
+    from app.modules.system.menu.schema import MenuCreateSchema, MenuOutSchema, MenuUpdateSchema
     base=MenuOutSchema(id=1,name="p",type=1,order=1,route_name="p",route_path="/p",component_path="p",redirect="/p")
     class M:
         def __init__(self,*a): self.set_calls=[]

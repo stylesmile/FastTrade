@@ -4,13 +4,16 @@
 密钥明文只在写入时经 ``CryptoUtil.encrypt`` 变成密文，响应一律脱敏。
 """
 
+from datetime import UTC, datetime  # 导入时间工具 | Import datetime for the fetch timestamp
+
 from sqlalchemy import select  # 导入查询构造器 | Import query builder
 from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步会话 | Import async session
 
 from app.core.exceptions import CustomException  # 导入业务异常 | Import domain exception
 from app.utils.crypto_util import CryptoUtil  # 导入敏感字段加解密 | Import secret encryption helper
 
-from .model import QuantExchangeKeyModel, QuantPositionModel  # 导入两张表模型 | Import both models
+from .exchange_feed import fetch_binance_account, probe_binance_key, resolve_base_url  # 导入交易所账户拉取与连通性探测 | Import the exchange account feed and key probe
+from .model import EXPECTED_BROKER, QuantExchangeKeyModel, QuantPositionModel  # 导入两张表模型与市场-柜台映射 | Import models and the market-to-broker map
 from .schema import (  # 导入请求/响应模型 | Import request and response schemas
     ExchangeKeyCreateSchema,
     ExchangeKeyOutSchema,
@@ -28,6 +31,7 @@ def _key_out(obj: QuantExchangeKeyModel) -> ExchangeKeyOutSchema:
         market=obj.market,  # 市场 | Market
         name=obj.name,  # 名称 | Name
         broker=obj.broker,  # 柜台 | Broker
+        env=obj.env,  # 使用环境 | Environment
         has_api_key=bool(obj.api_key),  # 是否配置了 Key | Whether a key exists
         has_api_secret=bool(obj.api_secret),  # 是否配置了 Secret | Whether a secret exists
         extra_config=obj.extra_config,  # 扩展配置 | Extras
@@ -84,6 +88,7 @@ async def create_key(db: AsyncSession, market: str, params: ExchangeKeyCreateSch
         market=market,  # 市场 | Market
         name=params.name,  # 名称 | Name
         broker=params.broker,  # 柜台 | Broker
+        env=params.env,  # 使用环境 | Environment
         api_key=CryptoUtil.encrypt(params.api_key) if params.api_key else None,  # 加密 Key | Encrypt the key
         api_secret=CryptoUtil.encrypt(params.api_secret) if params.api_secret else None,  # 加密 Secret | Encrypt the secret
         extra_config=params.extra_config,  # 扩展配置 | Extras
@@ -160,3 +165,131 @@ async def delete_position(db: AsyncSession, market: str, position_id: int) -> No
     obj = await _get_position(db, market, position_id)  # 取行 | Fetch the row
     await db.delete(obj)  # 删除 | Delete
     await db.commit()  # 提交 | Commit
+
+
+async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None) -> QuantExchangeKeyModel:
+    """挑选拉取账户用的密钥 | Pick the credential used to fetch the account.
+
+    规则 | Rules:
+        1. 显式给 key_id 时直接用那把（不存在则报错）| An explicit key_id wins, missing raises.
+        2. 优先选 env 类型与请求一致且启用的 binance 密钥 | Otherwise the enabled binance key whose
+           env column matches the request.
+        3. 退化匹配旧数据的 ``extra_config.env``（迁移只回填默认值，不猜类型）| Then legacy rows
+           carrying ``extra_config.env`` (the migration only defaults the column, it never guesses).
+        4. 再退化为任意启用的 binance 密钥 | Then any enabled binance key.
+        5. 都没有则报"尚未配置交易所密钥" | Otherwise raise a clear error.
+    """
+    if key_id is not None:  # 显式指定 | Explicit pick
+        obj = await _get_key(db, market, key_id)  # 取行（不存在抛业务异常）| Fetch, raises when missing
+        if not obj.api_key or not obj.api_secret:  # 密钥不完整 | Incomplete credential
+            raise CustomException(msg="该密钥未配置 API Key/Secret，无法拉取持仓")  # 报错 | Raise
+        return obj  # 返回 | Return
+    rows = (
+        await db.execute(
+            select(QuantExchangeKeyModel)
+            .where(QuantExchangeKeyModel.market == market, QuantExchangeKeyModel.broker == "binance", QuantExchangeKeyModel.status == 1)
+            .order_by(QuantExchangeKeyModel.id)
+        )
+    ).scalars().all()  # 取启用的币安密钥 | Fetch enabled binance credentials
+    usable = [row for row in rows if row.api_key and row.api_secret]  # 过滤掉没填全的 | Drop incomplete ones
+    if not usable:  # 没有可用密钥 | Nothing usable
+        raise CustomException(msg="尚未配置交易所密钥，请先在密钥管理中添加 API Key/Secret")  # 报错 | Raise
+    matched = [row for row in usable if row.env == env]  # 优先匹配 env 列 | Prefer the explicit env column
+    if not matched:  # 老数据没有 env 列值时退化到 extra_config 约定 | Legacy rows typed via extra_config
+        matched = [row for row in usable if (row.extra_config or {}).get("env") == env]  # 旧约定匹配 | Legacy convention match
+    return (matched or usable)[0]  # 返回首选 | Return the first choice
+
+
+async def fetch_exchange_positions(db: AsyncSession, market: str, env: str, key_id: int | None = None) -> dict:
+    """从交易所拉取真实账户余额与持仓（demo / 实盘）| Fetch real exchange balances and positions.
+
+    参数 | Parameters:
+    - db (AsyncSession): 数据库会话 | DB session.
+    - market (str): 市场（仅 binance 柜台支持）| Market (binance broker only).
+    - env (str): paper 走 demo-api/demo-fapi.binance.com，live 走 api/fapi.binance.com | paper uses the demo hosts, live uses the production hosts.
+    - key_id (int | None): 指定密钥；不传时按 env 自动挑选 | Explicit credential; auto-picked when omitted.
+
+    返回 | Returns:
+    - dict: 账户快照（余额、持仓、汇总与告警）| Account snapshot (balances, positions, totals, warnings).
+    """
+    if EXPECTED_BROKER.get(market) != "binance":  # 只有币安柜台接入了账户拉取 | Only the binance broker is wired up
+        raise CustomException(msg="该市场未接入交易所持仓同步")  # 报错 | Raise
+    base_url = resolve_base_url(env)  # env -> 主机（未知 env 抛业务异常）| env to host, unknown raises
+    key = await _pick_key(db, market, env, key_id)  # 挑密钥 | Pick the credential
+    api_key = CryptoUtil.decrypt(key.api_key)  # 解密 Key | Decrypt the key
+    api_secret = CryptoUtil.decrypt(key.api_secret)  # 解密 Secret | Decrypt the secret
+    snapshot = await fetch_binance_account(base_url, api_key, api_secret)  # 拉取并归一化 | Fetch and normalize
+    snapshot["env"] = env  # 回填环境 | Attach the env
+    snapshot["base_url"] = base_url  # 回填主机 | Attach the host
+    snapshot["key_id"] = key.id  # 回填所用密钥 | Attach the credential id
+    snapshot["key_name"] = key.name  # 回填密钥名称 | Attach the credential name
+    snapshot["warnings"] = list(snapshot.get("warnings") or [])  # 兜底告警列表 | Normalize warnings
+    snapshot["balances"] = list(snapshot.get("balances") or [])  # 兜底余额列表 | Normalize balances
+    snapshot["positions"] = list(snapshot.get("positions") or [])  # 兜底持仓列表 | Normalize positions
+    snapshot.setdefault("fetched_at", datetime.now(UTC).isoformat())  # 兜底拉取时刻 | Ensure the fetch time
+    snapshot["total_unrealized_pnl"] = round(sum(float(row["unrealized_pnl"]) for row in snapshot["positions"]), 8)  # 未实现盈亏合计 | Total unrealized PnL
+    return snapshot  # 返回快照 | Return the snapshot
+
+
+async def test_exchange_key(db: AsyncSession | None, market: str, params: dict | object) -> dict:
+    """测试密钥连通性（保存前验证）| Test credential connectivity before saving.
+
+    目的 | Purpose:
+        新增/编辑密钥弹窗的"测试连接"：支持两种输入——表单里的明文 Key/Secret（还没保存）
+        或已保存密钥的 key_id（编辑时表单留空）。两个环境（demo / 实盘）各探测一次，
+        逐环境报告结果，任意一个成功即视为可用。
+        The dialog's Test button: accepts either plaintext credentials from the form (not yet
+        saved) or a key_id for an already-stored credential (blank form while editing). Both
+        environments (demo and live) are probed and reported; any success counts as usable.
+
+    参数 | Parameters:
+    - db (AsyncSession | None): 数据库会话（仅 key_id 模式需要）| DB session, only needed for key_id mode.
+    - market (str): 市场（仅 binance 柜台支持）| Market (binance broker only).
+    - params (dict | object): ``{key_id?, api_key?, api_secret?}`` | Test parameters.
+
+    返回 | Returns:
+    - dict: ``{passed, message, results[]}`` | Test outcome with per-env results.
+
+    流程 | Flow:
+        校验市场与凭据来源 → 解密（key_id 模式）→ 探测 demo → 探测实盘 → 汇总。
+        Validate market and credential source → decrypt (key_id mode) → probe demo → probe live → summarize.
+    """
+    if EXPECTED_BROKER.get(market) != "binance":  # 只有币安柜台接入了连通性探测 | Only the binance broker is wired up
+        raise CustomException(msg="该市场暂不支持连通性测试")  # 报错 | Raise
+    data = params.model_dump(exclude_unset=True) if hasattr(params, "model_dump") else dict(params or {})  # 归一化入参 | Normalize input
+    api_key = data.get("api_key") or None  # 表单明文 Key | Plaintext key from the form
+    api_secret = data.get("api_secret") or None  # 表单明文 Secret | Plaintext secret from the form
+    key_id = data.get("key_id")  # 已保存密钥 | Stored credential
+    if api_key and api_secret:  # 优先用表单明文（保存前验证的主场景）| Prefer the form plaintext (the main pre-save case)
+        pass  # 直接使用 | Use as-is
+    elif key_id is not None:  # 其次用已保存密钥 | Then the stored credential
+        key = await _get_key(db, market, int(key_id))  # 取行 | Fetch the row
+        if not key.api_key or not key.api_secret:  # 密钥不完整 | Incomplete credential
+            raise CustomException(msg="该密钥未配置 API Key/Secret，无法测试")  # 报错 | Raise
+        api_key = CryptoUtil.decrypt(key.api_key)  # 解密 Key | Decrypt the key
+        api_secret = CryptoUtil.decrypt(key.api_secret)  # 解密 Secret | Decrypt the secret
+    else:  # 两者都没给 | Neither given
+        raise CustomException(msg="请填写 API Key/Secret 或指定已保存的密钥")  # 报错 | Raise
+    raw_results = [  # 逐环境探测 | Probe each environment
+        ("paper", await probe_binance_key(resolve_base_url("paper"), api_key, api_secret)),  # 模拟盘 | Paper (demo host)
+        ("live", await probe_binance_key(resolve_base_url("live"), api_key, api_secret)),  # 实盘 | Live host
+    ]  # 探测结束 | End probes
+    # 结果里的环境/主机由调用方回填，不依赖探测实现回显——探测层只负责 ok/message
+    # Env/host are filled in by the caller instead of being echoed back by the probe, which only
+    # owns ok/message. This keeps the contract minimal and the output complete either way.
+    results = [  # 归一化逐环境明细 | Normalized per-env details
+        {
+            "env": env,  # 环境 | Env
+            "base_url": resolve_base_url(env),  # 主机 | Host
+            "ok": bool(item.get("ok")),  # 是否成功 | Success flag
+            "message": str(item.get("message") or ""),  # 说明 | Message
+        }
+        for env, item in raw_results  # 遍历探测结果 | Iterate probe results
+    ]  # 归一化结束 | End normalization
+    passed = any(bool(item["ok"]) for item in results)  # 任一环境可用即通过 | Any success counts
+    detail = "；".join(f"{'模拟盘' if item['env'] == 'paper' else '实盘'}（{item['base_url']}）：{'成功' if item['ok'] else '失败'}" for item in results)  # 逐环境摘要 | Per-env summary
+    return {  # 返回测试结论 | Return the outcome
+        "passed": passed,  # 是否可用 | Whether usable
+        "message": f"测试{'通过' if passed else '失败'}：{detail}",  # 结论文案 | Outcome message
+        "results": results,  # 逐环境明细 | Per-env details
+    }  # 结束返回 | End return

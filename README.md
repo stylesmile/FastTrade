@@ -30,7 +30,7 @@ FastTrade 是一个前后端分离的量化交易平台：后端基于 **FastAPI
 
 核心设计是 **策略只写一次**：同一份策略同时用于回测、模拟盘和实盘，只切换执行器；三个市场共用同一套策略目录与交易接口，只是数据源、数据表和柜台不同。管理台（用户、角色、菜单、日志、任务、存储等）作为平台底座提供，不是本项目的重点。
 
-> 完整操作手册见 [`docs/README.md`](./docs/README.md)；管理后台操作文档见 [`docs/admin/README.md`](./docs/admin/README.md)。
+> 完整操作手册见 [`docs/README.md`](./docs/README.md)，按主题收录量化分册、部署运维与对比分析；管理后台操作文档见 [`docs/admin/README.md`](./docs/admin/README.md)。
 
 ## 🎯 量化核心能力
 
@@ -41,7 +41,7 @@ FastTrade 是一个前后端分离的量化交易平台：后端基于 **FastAPI
 | 📊 **数据图表** | ECharts 绘制 K 线 + 成交量 + OHLCV 明细表，默认返回最近 2000 根，避免大文件拖垮前端 |
 | 🧠 **策略自动发现** | 扫描 `user_data/strategies/*.py`，自动识别事件模式与信号模式 |
 | ⚡ **事件驱动回测** | 当前 K 线收盘产生信号、下一根开盘成交；输出收益、年化、最大回撤、胜率、成交流水与净值曲线 |
-| 📝 **模拟盘（paper）** | 实时行情 + 虚拟资金，本地即时撮合，账本持久化 |
+| 📝 **模拟盘（paper）** | 实时行情 + 虚拟资金，按收盘出信号、下一根开盘价成交，账本持久化 |
 | 🔴 **实盘（live）** | 复用同一策略；默认 `dry_run` 不下真实单，密钥 Fernet 加密落库且接口永不回传明文 |
 | 🖥️ **CLI + REST + 页面** | 下载、导入、回测、实例启停、手动 tick 均可用命令行、API 或页面完成 |
 | 🏦 **三市场统一** | Web3 / A 股 / 期货页面结构一致，共用策略与执行引擎，柜台可插拔（XTP / CTP 默认模拟） |
@@ -54,7 +54,7 @@ FastTrade 是一个前后端分离的量化交易平台：后端基于 **FastAPI
 | **量化-A股** | `/quant-astock` | `user_data/data/astock` | `quant_astock_*` | 本地 CSV / XTP（默认模拟） |
 | **量化-期货** | `/quant-futures` | `user_data/data/futures` | `quant_futures_*` | 本地 CSV / CTP（默认模拟） |
 
-> 三个市场各有「数据、数据图表、回测、模拟盘、实盘」页面；A 股 / 期货当前柜台为模拟适配层，接入真实 SDK 时上层策略与页面无需改动。
+> 三个市场各有「数据、数据图表、回测、模拟盘、实盘、密钥管理、持仓管理」七个页面；A 股 / 期货当前柜台为模拟适配层，接入真实 SDK 时上层策略与页面无需改动。
 
 ## 🔁 一套策略，三种模式
 
@@ -66,16 +66,20 @@ FastTrade 是一个前后端分离的量化交易平台：后端基于 **FastAPI
               ┌───────────────────┼───────────────────┐
               ▼                   ▼                   ▼
           回测执行器           模拟盘执行器          实盘执行器
-       下一根开盘价撮合       最新价虚拟撮合       币安下单 + 记账
+       下一根开盘价撮合       同一口径 + 深度约束   同一口径 + 真实下单
 ```
 
 | 环节 | 回测 | 模拟盘 paper | 实盘 live |
 | --- | --- | --- | --- |
-| 行情 | 本地 CSV | 实时滚动 K 线 | 实时滚动 K 线 |
-| 撮合 | 下一根开盘价 | 最新价即时撮合 | 最新价即时撮合 + 币安下单 |
+| 行情 | 本地 CSV（丢弃未收盘末根） | 币安 WebSocket + REST 兜底 | 同左 |
+| 成交价 | 下一根开盘价；末根可选按收盘撮合或放弃 | 下一根开盘价；拿不到时用盘口中间价并计入半价差 | 按开盘 / 盘口价发单，回查确认真实成交 |
+| 撮合约束 | 手续费 + 滑点 + 最小名义额 | 同上，另受 L1 深度限制，未成交部分可续补 | 交易所规则，成交后按真实费用回填 |
 | 资金 | 初始资金 | 虚拟资金 | 真实 / 模拟（看 `dry_run`） |
 | 做空 | 支持 | 支持 | 币安现货真实下单不支持 |
-| 驱动 | 一次性跑完 | 常驻轮询 | 常驻轮询 |
+| 风控 | 按整根 K 线高低价判止损 | 收盘判定；周期 > 1m 时加 1m 心跳 | 同左，心跳占位跨副本共享 |
+| 驱动 | 一次性跑完 | K 线收盘事件驱动 | 同左 |
+
+三种模式的信号计算与账本数学共用同一份实现；差异主要在成交价来源、流动性约束与风控发现延迟，详见 [执行架构与一致性](./docs/quant/09-执行架构与一致性.md)。
 
 ### 策略示例
 
@@ -101,7 +105,7 @@ class SmaCrossStrategy(Strategy):
             api.sell(reason="death_cross")
 ```
 
-策略还可以用信号模式实现 `populate_entry_trend()` / `populate_exit_trend()`（参考 freqtrade 的信号列写法）。可用接口包括 `buy`、`sell`、`sellshort`、`buycover`、`close_all`、`sma`、`ema`、`rsi`、`log` 以及 `cash` / `equity` / `position` 等状态属性。
+策略还可以用信号模式实现 `populate_entry_trend()` / `populate_exit_trend()`（参考 freqtrade 的信号列写法）。可用接口包括 `buy`、`sell`、`sellshort`、`buycover`、`close_all`、`sma`、`ema`、`rsi`、`log`，以及 `bar_close`（信号 K 线收盘价，三模式同义）、`current_price`（成交口径价）、`cash` / `equity` / `position` 等状态属性。
 
 ## 🚀 快速开始
 
@@ -117,13 +121,14 @@ class SmaCrossStrategy(Strategy):
 ### 启动后端
 
 ```bash
-cp backend/env/.env.example backend/env/.env.dev   # 填写 DATABASE_* / REDIS_* / SECRET_KEY
+cp backend/env/.env.quant.example backend/env/.env.dev   # 量化专用模板；也可从 .env.example 起步
+# 填写 DATABASE_* / REDIS_* / SECRET_KEY / DATA_ENCRYPTION_KEY
 cd backend
 uv sync
 uv run main.py run --env=dev
 ```
 
-首次启动会自动执行迁移、建表并写入基础数据。接口文档：<http://127.0.0.1:8001/docs>。
+首次启动会自动执行迁移、建表并写入基础数据。接口文档：Swagger <http://127.0.0.1:8001/docs>、ReDoc <http://127.0.0.1:8001/redoc>。
 
 ### 启动前端
 
@@ -165,7 +170,7 @@ cd backend && uv run python main.py quant init-menu --env=dev
 
 在「模拟盘」或「实盘」页创建实例，可启动常驻轮询、手动运行一次 tick、查看账户与成交流水。
 
-> **实盘安全默认值**：`dry_run=True`，不连接交易所、不下真实单。只有显式关闭 dry-run 且配置币安 API Key / Secret 后才会真实下单。Key 建议只授予现货交易权限，**不要开启提现**；现货真实模式不支持做空。
+> **实盘安全默认值**：`dry_run=True`，只拉公开行情、不下真实单。只有显式关闭 dry-run 且填写 API Key / Secret 后才会真实下单。密钥可在「密钥管理」页集中登记，但真实实盘仍需在实例表单填写；建议只授予现货交易权限，**不要开启提现**；现货真实模式不支持做空。详见 [币安密钥配置](./docs/quant/10-币安密钥配置.md)。
 
 ## 💻 命令行速查
 
@@ -209,10 +214,11 @@ uv run python main.py quant live-tick 1 \
 | `/api/v1/quant/strategies` | 策略列表 |
 | `/api/v1/quant/backtest` | 回测执行与记录 |
 | `/api/v1/quant/live` | 实时策略实例、启停、tick、成交流水 |
-| `/api/v1/quant-astock` | A 股数据 / 回测 / 实时策略 |
-| `/api/v1/quant-futures` | 期货数据 / 回测 / 实时策略 |
+| `/api/v1/quant/keys`、`/positions` | 交易所密钥与持仓管理 |
+| `/api/v1/quant-astock` | A 股数据 / 回测 / 实时策略 / 密钥 / 持仓 |
+| `/api/v1/quant-futures` | 期货数据 / 回测 / 实时策略 / 密钥 / 持仓 |
 
-权限码与路由前缀对应：`module_quant:*`、`module_quant_astock:*`、`module_quant_futures:*`，动作包括 `data:query/download/import`、`strategy:query`、`backtest:run/query`、`live:create/query/update/start/run/delete`。超级管理员默认放行，普通角色需在「系统管理 → 角色管理」授权。
+权限码与路由前缀对应：`module_quant:*`、`module_quant_astock:*`、`module_quant_futures:*`，动作包括 `data:query/download/import`、`strategy:query`、`backtest:run/query`、`live:create/query/update/start/run/delete`、`key|position:query/create/update/delete`。超级管理员默认放行，普通角色需在「系统管理 → 角色管理」授权。
 
 ## 📦 工程结构
 
@@ -221,6 +227,7 @@ FastTrade/
 ├─ backend/                       # FastAPI 后端
 │  ├─ app/modules/quant/          # web3 量化：数据、策略、回测、执行、实时实例
 │  ├─ app/modules/quant_market/   # A股 + 期货通用模块（按 market key 参数化）
+│  ├─ app/modules/quant_account/  # 三市场共用：交易所密钥与持仓
 │  ├─ app/modules/system/         # 用户、角色、菜单、部门、字典、日志等平台底座
 │  ├─ app/modules/task/           # 定时任务与存储工作流
 │  ├─ app/modules/monitor/        # 服务 / 缓存 / 在线用户监控
@@ -231,19 +238,22 @@ FastTrade/
 │  └─ app/alembic/versions/       # 数据库迁移
 ├─ front-web/                     # Vue 3 管理台
 │  └─ src/views/
-│     ├─ module_quant/            # web3 页面（下载、图表、回测、模拟盘、实盘）
-│     ├─ module_quant_astock/     # A 股页面
-│     ├─ module_quant_futures/    # 期货页面
-│     └─ module_quant_market/     # A 股 / 期货共享工作区组件
+│     ├─ module_quant/            # web3 页面（下载、图表、回测、模拟盘、实盘、密钥、持仓）
+│     ├─ module_quant_astock/     # A 股页面（同一组页面）
+│     ├─ module_quant_futures/    # 期货页面（同一组页面）
+│     ├─ module_quant_market/     # A 股 / 期货共享工作区组件
+│     └─ module_quant/components/ # 三市场共用的密钥 / 持仓面板
 ├─ user_data/
 │  ├─ data/                       # 行情 CSV（binance / astock / futures）
 │  └─ strategies/                 # 三市场共用策略目录
 ├─ docs/admin/                    # 管理后台操作与开发文档
-├─ docs/quant/                    # 量化操作与开发文档
+├─ docs/quant/                    # 量化操作与开发文档（01–11）
+├─ docs/deployment/               # 安装、配置、备份、升级、生产加固
+├─ docs/对比分析-QuantDinger.md   # 与同类项目的差距分析
 └─ AGENTS.md                      # AI Agent 与协作规范
 ```
 
-量化相关表共 12 张（每个市场 4 张）：`*_dataset`、`*_backtest`、`*_live_strategy`、`*_trade_record`。
+量化相关表共 14 张：每个市场 4 张（`*_dataset`、`*_backtest`、`*_live_strategy`、`*_trade_record`），另有三市场共用的 `quant_exchange_key` 与 `quant_position`。
 
 ## 🛠️ 技术栈
 
@@ -271,7 +281,7 @@ FastTrade/
 
 ## 🖥️ 界面
 
-管理台基于 FastTrade 品牌主题，量化页面位于侧栏「量化 / 量化-A股 / 量化-期货」目录：
+管理台基于 FastTrade 品牌主题，量化页面位于侧栏「web3-量化 / 量化-A股 / 量化-期货」目录：
 
 ![管理台仪表盘](./front-web/public/dashboard.png)
 
@@ -293,32 +303,21 @@ pnpm type-check
 
 ## 📚 文档
 
-- 管理后台总览与目录：[`docs/admin/README.md`](./docs/admin/README.md)
-- [登录与个性化](./docs/admin/01-登录与个性化.md)
-- [系统管理](./docs/admin/02-系统管理.md)
-- [日志与监控](./docs/admin/03-日志与监控.md)
-- [定时任务与存储](./docs/admin/04-定时任务与存储.md)
-- [运维与开发](./docs/admin/05-运维与开发.md)
-- [AI助手](./docs/admin/06-AI助手.md)
-- [权限与安全](./docs/admin/07-权限与安全.md)
-- 量化总览与目录：[`docs/README.md`](./docs/README.md)
-- [数据下载与导入](./docs/quant/01-数据下载与导入.md)
-- [策略开发](./docs/quant/02-策略开发.md)
-- [回测操作](./docs/quant/03-回测操作.md)
-- [命令行](./docs/quant/04-命令行.md)
-- [API 参考](./docs/quant/05-API参考.md)
-- [模拟盘与实盘](./docs/quant/06-模拟盘与实盘.md)
-- [统一策略接口](./docs/quant/07-统一策略接口.md)
-- [三市场与数据图表](./docs/quant/08-三市场与数据图表.md)
+完整索引见 [`docs/README.md`](./docs/README.md)，按主题分三组：
+
+- **量化分册（01–11）**：[数据下载与导入](./docs/quant/01-数据下载与导入.md) · [策略开发](./docs/quant/02-策略开发.md) · [回测操作](./docs/quant/03-回测操作.md) · [命令行](./docs/quant/04-命令行.md) · [API 参考](./docs/quant/05-API参考.md) · [模拟盘与实盘](./docs/quant/06-模拟盘与实盘.md) · [统一策略接口](./docs/quant/07-统一策略接口.md) · [三市场与数据图表](./docs/quant/08-三市场与数据图表.md) · [执行架构与一致性](./docs/quant/09-执行架构与一致性.md) · [币安密钥配置](./docs/quant/10-币安密钥配置.md) · [三市场密钥与持仓管理](./docs/quant/11-三市场密钥与持仓管理.md)
+- **管理后台**：[`docs/admin/README.md`](./docs/admin/README.md) — 登录、系统管理、日志监控、任务存储、运维开发、权限安全
+- **部署运维**：[`docs/deployment/README.md`](./docs/deployment/README.md) — 安装启动、配置参考、备份迁移、升级回滚、生产加固
+- **对比分析**：[FastTrade vs QuantDinger](./docs/对比分析-QuantDinger.md)
 
 ## ⚠️ 风险与边界
 
 - 本项目仅供研究与技术学习，**不构成投资建议**；实盘盈亏由使用者自行承担。
 - 回测存在过拟合、滑点、流动性等现实偏差，历史表现不代表未来收益。
 - 实盘默认 `dry_run`；真实下单前请用小额资金与模拟盘充分验证。
-- 币安现货真实模式不支持做空；期货细节（资金费率、保证金、部分成交、订单簿深度）尚未实现。
+- 币安现货真实模式不支持做空；已用简化保证金模型支持杠杆与强平，但资金费率、多档订单簿深度仍未实现（深度只取最优一档）。
 - A 股 / 期货的 XTP / CTP 当前为模拟柜台，未接入真实 SDK。
-- 密钥请放在 `backend/env/.env.*` 或加密字段中，**不要提交到仓库**。
+- 环境级密钥（数据库、Redis、加密主密钥）放在 `backend/env/.env.*`，该目录已被 `.gitignore` 忽略；交易所 API 密钥在 Web 表单填写并加密落库，**不要写进 env 或提交到仓库**。详见 [币安密钥配置](./docs/quant/10-币安密钥配置.md)。
 
 ## 🤝 参与贡献
 

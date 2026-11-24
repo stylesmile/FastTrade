@@ -17,16 +17,16 @@ Create Date: 2026-11-19 16:40:00.000000
     Existing rows are backfilled with 1 so their behaviour stays identical after the upgrade.
 """
 
-from typing import Sequence, Union  # 导入类型标注 | Import typing helpers
+from collections.abc import Sequence  # 导入类型标注 | Import typing helpers
 
-from alembic import op  # 导入迁移操作对象 | Import Alembic operations
 import sqlalchemy as sa  # 导入 SQLAlchemy 类型 | Import SQLAlchemy types
+from alembic import op  # 导入迁移操作对象 | Import Alembic operations
 
 # revision identifiers, used by Alembic.
 revision: str = "c5d18e2f7a40"
-down_revision: Union[str, None] = "b4e7c1a9d3f2"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "b4e7c1a9d3f2"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 BACKTEST_TABLE = "quant_web3_backtest"
 LIVE_TABLE = "quant_web3_live_strategy"

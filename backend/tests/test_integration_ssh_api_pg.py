@@ -44,11 +44,13 @@ def test_ssh_host_and_snippet_api(test_client, auth_headers, monkeypatch: pytest
         assert test_client.request("DELETE", f"{base}/snippet/delete", json=[sid], headers=auth_headers).status_code == 200
         assert test_client.request("DELETE", f"{base}/host/delete", json=[hid], headers=auth_headers).status_code == 200
     finally:
+        import asyncio
+
         from sqlalchemy import text
-        from app.config.setting import settings
         from sqlalchemy.ext.asyncio import create_async_engine
         from sqlalchemy.pool import NullPool
-        import asyncio
+
+        from app.config.setting import settings
         async def clean():
             e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
             try:

@@ -6,8 +6,8 @@ from datetime import date, datetime, time
 
 import pytest
 
-from app.core.exceptions import CustomException
 from app.core import validator as V
+from app.core.exceptions import CustomException
 
 
 def test_datetime_date_time_validators() -> None:

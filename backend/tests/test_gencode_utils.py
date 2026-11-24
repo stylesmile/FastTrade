@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.exceptions import CustomException
 from app.modules.generator.gencode.gen_util import GenUtils
 from app.modules.generator.gencode.service import GenTableService
 

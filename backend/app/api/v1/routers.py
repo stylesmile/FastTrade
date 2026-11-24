@@ -79,14 +79,14 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         QuantStrategyRouter,
         QuantBacktestRouter,
         QuantLiveRouter,
-        build_quant_account_router("web3", "module_quant", "web3", "binance"),
+        build_quant_account_router("web3", "module_quant", "web3", "binance", supports_exchange_sync=True),
     ],
     "/quant-astock": [AStockRouter, build_quant_account_router("astock", "module_quant_astock", "A股", "xtp")],
     "/quant-futures": [FuturesRouter, build_quant_account_router("futures", "module_quant_futures", "期货", "ctp")],
     # 账户管理统一入口：五类账户共用同一套密钥/持仓表，按 market 隔离
     "/account": [
-        build_quant_account_router("web3", "module_quant", "Web3", "binance", "/web3"),
-        build_quant_account_router("binance", "module_quant", "币安", "binance", "/binance"),
+        build_quant_account_router("web3", "module_quant", "Web3", "binance", "/web3", supports_exchange_sync=True),
+        build_quant_account_router("binance", "module_quant", "币安", "binance", "/binance", supports_exchange_sync=True),
         build_quant_account_router("astock", "module_quant_astock", "A股", "xtp", "/astock"),
         build_quant_account_router("stock", "module_quant_astock", "股票", "stock", "/stock"),
         build_quant_account_router("futures", "module_quant_futures", "期货", "ctp", "/futures"),

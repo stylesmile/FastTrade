@@ -6,7 +6,6 @@ import os
 from unittest.mock import AsyncMock
 
 import pytest
-from app.core.base_schema import JWTOutSchema
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="需要真实 PostgreSQL")
 

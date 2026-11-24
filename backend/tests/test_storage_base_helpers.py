@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from pathlib import Path
+
+import pytest
 
 from app.modules.task.storage.core.base import (
     ADVANCED_FIELD_DEFS,

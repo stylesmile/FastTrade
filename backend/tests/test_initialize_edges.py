@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from alembic import command
 
 import pytest
+from alembic import command
 
 import app.scripts.initialize as I
 

@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
 from app.core.exceptions import CustomException
@@ -101,7 +100,6 @@ async def test_ssh_test_connection(test_client, monkeypatch: pytest.MonkeyPatch)
 
 
 async def test_ssh_batch_execute(test_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.modules.ops.ssh.schema import BatchExecResultSchema
     rows = [SimpleNamespace(id=1, status=0, name="ok"), SimpleNamespace(id=2, status=1, name="off")]
     class C:
         async def get_list(self): return rows

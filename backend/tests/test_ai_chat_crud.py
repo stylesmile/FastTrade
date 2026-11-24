@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from app.core.exceptions import CustomException
@@ -37,7 +35,6 @@ async def test_list_page_tuple_and_title() -> None:
 
 
 async def test_create_rename_delete() -> None:
-    from agno.team.team import TeamSession
     class DB:
         def __init__(self): self.renamed = []; self.deleted = []
         async def upsert_session(self, session): return session

@@ -97,6 +97,7 @@ async def test_workflow_execute_rejects_disabled_or_bad_path(monkeypatch: pytest
 
 async def test_workflow_create_update_delete_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     from app.modules.task.storage.workflow.schema import WorkflowCreateSchema, WorkflowUpdateSchema
     s = _svc()
     obj = SimpleNamespace(id=1, name="f", graph={})

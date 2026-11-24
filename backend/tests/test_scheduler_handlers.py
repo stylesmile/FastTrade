@@ -47,6 +47,7 @@ def test_job_code_and_unschedulable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_job_id_helpers_and_trigger_types(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import datetime, timedelta
+
     from apscheduler.triggers.cron import CronTrigger
     from apscheduler.triggers.date import DateTrigger
     from apscheduler.triggers.interval import IntervalTrigger
@@ -117,6 +118,7 @@ def test_get_job_state_serialization() -> None:
 
 def test_trigger_date_manual(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import datetime
+
     from apscheduler.triggers.date import DateTrigger
     monkeypatch.setattr(SchedulerUtil, "get_job", classmethod(lambda cls, job_id: SimpleNamespace(trigger=DateTrigger(run_date=datetime.now()))))
     assert SchedulerUtil._get_trigger_type("x") == "manual"
@@ -124,6 +126,7 @@ def test_trigger_date_manual(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_finish_job_record_temp_and_date(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import datetime, timedelta
+
     from apscheduler.triggers.date import DateTrigger
     records=[]; removed=[]
     monkeypatch.setattr(SchedulerUtil, "_record_job_log", staticmethod(lambda r: records.append(r)))
@@ -138,10 +141,10 @@ def test_finish_job_record_temp_and_date(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 async def test_reconcile_node_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
     from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
     import app.core.database as dbmod
-    import app.core.ap_scheduler as mod
     nodes = [
         SimpleNamespace(id=1, status=0, trigger="cron", trigger_args="* * * * *", func="builtin:x", name="a"),
         SimpleNamespace(id=2, status=1, trigger="cron", trigger_args="* * * * *", func="x", name="b"),
@@ -230,9 +233,10 @@ def test_temp_job_id_helpers() -> None:
 
 def test_get_trigger_type(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     from apscheduler.triggers.cron import CronTrigger
-    from apscheduler.triggers.interval import IntervalTrigger
     from apscheduler.triggers.date import DateTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
     assert SchedulerUtil._get_trigger_type("x")=="manual"
     monkeypatch.setattr(SchedulerUtil,"get_job",classmethod(lambda cls,job_id: SimpleNamespace(trigger=CronTrigger())))
     assert SchedulerUtil._get_trigger_type("x")=="cron"
@@ -260,6 +264,7 @@ def test_describe_schedulability(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_job_status_and_run_now(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     import app.core.ap_scheduler as mod
     monkeypatch.setattr(SchedulerUtil,"get_job",classmethod(lambda cls,job_id,jobstore=None: None))
     assert SchedulerUtil.get_job_status(1)==3
@@ -281,7 +286,8 @@ def test_job_status_and_run_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_dispatch_job_event(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
-    from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED, EVENT_JOB_SUBMITTED, EVENT_JOB_REMOVED
+
+    from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_MISSED, EVENT_JOB_REMOVED, EVENT_JOB_SUBMITTED
     recorded=[]
     monkeypatch.setattr(SchedulerUtil,"_finish_job_record",classmethod(lambda cls,**kw: recorded.append(kw)))
     SchedulerUtil._dispatch_job_event(SimpleNamespace(code=EVENT_JOB_EXECUTED))
@@ -294,8 +300,9 @@ def test_dispatch_job_event(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_finish_job_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apscheduler.triggers.date import DateTrigger
     from types import SimpleNamespace
+
+    from apscheduler.triggers.date import DateTrigger
     records=[]; removed=[]
     monkeypatch.setattr(SchedulerUtil,"_record_job_log",classmethod(lambda cls,r: records.append(r)))
     monkeypatch.setattr(SchedulerUtil,"remove_job",classmethod(lambda cls,job_id: removed.append(job_id)))

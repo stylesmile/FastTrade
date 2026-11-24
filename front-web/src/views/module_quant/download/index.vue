@@ -19,9 +19,9 @@
         </el-form-item>
         <el-form-item label="方式">
           <el-select v-model="downloadForm.source" style="width: 140px">
-            <el-option label="现货 REST" value="api" />
-            <el-option label="公开镜像" value="mirror" />
-            <el-option label="历史归档" value="archive" />
+            <el-option label="官方 REST" value="api" />
+            <el-option label="公开镜像（仅现货）" value="mirror" :disabled="downloadForm.market === 'futures'" />
+            <el-option label="历史归档（推荐）" value="archive" />
           </el-select>
         </el-form-item>
         <el-form-item label="市场">
@@ -166,11 +166,17 @@ const downloadForm = ref<QuantDownloadForm>({
   description: "",
 });
 
-// 公开镜像只提供现货数据
+// 公开镜像只提供现货数据：双向保护，选镜像强制现货；选合约则镜像自动退到归档
 watch(
   () => downloadForm.value.source,
   (source) => {
     if (source === "mirror") downloadForm.value.market = "spot";
+  },
+);
+watch(
+  () => downloadForm.value.market,
+  (market) => {
+    if (market === "futures" && downloadForm.value.source === "mirror") downloadForm.value.source = "archive";
   },
 );
 const importForm = ref({ file_path: "", symbol: "BTC/USDT", interval: "1h", source: "local", market: "spot" as "spot" | "futures" });

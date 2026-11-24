@@ -37,6 +37,14 @@ export const QuantBacktestAPI = {
       method: "get",
     });
   },
+
+  /** 删除回测记录（软删除） */
+  delete(id: number) {
+    return request<ApiResponse<null>>({
+      url: `${API_PATH}/backtest/delete/${id}`,
+      method: "delete",
+    });
+  },
 };
 
 export interface QuantStrategyTable {

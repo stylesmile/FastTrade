@@ -21,9 +21,10 @@ async def test_auth_controller_extra(test_client, auth_headers) -> None:
 
 async def test_notice_extra(test_client, auth_headers) -> None:
     from sqlalchemy import text
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     title = "it_notice_extra"
     paths = test_client.get("/openapi.json").json()["paths"]
     base = next(p for p in paths if p.endswith("/notice/list")).rsplit("/list", 1)[0]

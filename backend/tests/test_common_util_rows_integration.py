@@ -7,17 +7,18 @@ import os
 import pytest
 from sqlalchemy import select
 
-from app.modules.system.user.model import UserModel
-from app.modules.system.role.model import RoleModel
 import app.utils.common_util as U
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="需要真实 PostgreSQL")
 
 
 async def test_row_serialization_branches() -> None:
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:
         async with async_sessionmaker(e, expire_on_commit=False)() as db:

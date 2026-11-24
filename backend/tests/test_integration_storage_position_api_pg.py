@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+
 from app.config.setting import settings
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_INTEGRATION") != "1", reason="需要真实 PostgreSQL")
@@ -31,9 +32,10 @@ async def _db() -> AsyncIterator[AsyncSession]:
 
 
 async def _clean(sql, **params):
-    from app.config.setting import settings
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
+
+    from app.config.setting import settings
     e = create_async_engine(settings.ASYNC_DB_URI, poolclass=NullPool)
     try:
         async with e.begin() as c:
@@ -92,8 +94,10 @@ async def test_transfer_controller_errors(test_client, auth_headers) -> None:
 
 
 async def test_workflow_api(test_client, auth_headers, tmp_path) -> None:
-    from sqlalchemy import text
     from types import SimpleNamespace
+
+    from sqlalchemy import text
+
     from app.modules.task.storage.node.schema import StorageNodeCreateSchema
     from app.modules.task.storage.node.service import StorageNodeService
     async with _db() as db:

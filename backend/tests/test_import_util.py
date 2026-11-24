@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import Integer
 from sqlalchemy.orm import mapped_column
+
 from app.core.base_model import MappedBase as Base
 from app.utils.import_util import ImportUtil
 

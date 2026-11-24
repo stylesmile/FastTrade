@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -109,6 +109,7 @@ async def test_superuser_and_anonymous(test_client) -> None:
 
 def test_permission_helpers() -> None:
     from types import SimpleNamespace
+
     from app.core.permission import Permission
     class Target:
         dept_id = "dept"
@@ -120,6 +121,7 @@ def test_permission_helpers() -> None:
 
 async def test_permission_dept_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
+
     from app.core.permission import Permission
     svc = Permission(object, SimpleNamespace(user=SimpleNamespace(id=1, dept_id=7)), object())
     async def fail(_): raise RuntimeError("x")
