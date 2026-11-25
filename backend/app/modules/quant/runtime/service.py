@@ -53,6 +53,7 @@ from app.utils.import_util import ImportUtil  # 导入模块发现工具 | Impor
 # English: Explicitly trigger model discovery so cross-module relationships resolve.
 ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger registration of all ORM models
 
+from ..execution.account_risk import AccountRiskLimits, evaluate_account_risk  # 导入账户级全局风控（审计 M8）| Import account-level risk
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
 from ..execution.exchange import symbol_rules  # 导入交易对规则查询（最小名义额）| Import the venue-rules lookup
 from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
@@ -912,6 +913,35 @@ async def _run_strategy_tick_impl(
                 obj.last_error = f"持仓归属不明，本轮禁止开仓：{evaluation.reason}"  # 落库供页面查看 | Persist for the UI
         except Exception as exc:  # noqa: BLE001 - 守卫失败不应中断交易，但需记录 | Guard failure must not stop trading
             logger.warning(f"持仓归属校验失败({obj.symbol})：{exc}")  # 记录告警 | Log a warning
+        # 账户级全局风控（审计 M8）：策略级风控只约束单个实例，多实例并发时账户整体仍可能超限。
+        # 限额默认全 0（不启用），由部署方按账户风险偏好配置后生效。
+        # Account-level risk (audit M8): strategy-level risk only constrains one instance; with
+        # several instances the account as a whole can still exceed its budget. Limits default to
+        # 0 (disabled) and take effect once configured.
+        try:
+            account = dict(obj.account or {})  # 账户快照 | Account snapshot
+            equity_now = float(account.get("equity") or account.get("initial_cash") or 0.0)  # 当前净值 | Current equity
+            long_qty = float(account.get("long_qty") or 0.0)  # 多头持仓 | Long quantity
+            short_qty = float(account.get("short_qty") or 0.0)  # 空头持仓 | Short quantity
+            price_now = float((obj.last_result or {}).get("price") or 0.0)  # 最近价格 | Latest price
+            position_notional = (abs(long_qty) + abs(short_qty)) * max(0.0, price_now)  # 持仓名义额 | Position notional
+            limits = AccountRiskLimits(  # 账户级限额（0 表示不启用）| Account limits (0 disables)
+                max_daily_loss=float(getattr(obj, "max_daily_loss", 0.0) or 0.0),  # 日亏损上限 | Daily loss cap
+                max_position_notional=float(getattr(obj, "max_position_notional", 0.0) or 0.0),  # 持仓上限 | Position cap
+                max_order_notional=float(getattr(obj, "max_order_notional", 0.0) or 0.0),  # 单笔上限 | Order cap
+                daily_start_equity=float(account.get("daily_start_equity") or 0.0),  # 当日起始净值 | Daily start equity
+            )
+            risk_eval = evaluate_account_risk(  # 校验账户级限额 | Evaluate account limits
+                current_equity=equity_now,
+                position_notional=position_notional,
+                limits=limits,
+            )
+            if risk_eval.decision == "BLOCK":  # 超限 | Limit exceeded
+                entries_blocked = True  # 禁止开仓，平仓照常 | Block entries, allow exits
+                logger.warning(f"账户级风控拦截开仓({obj.symbol})：{risk_eval.reason}")  # 记录拦截 | Log the block
+                obj.last_error = f"账户级风控拦截开仓：{risk_eval.reason}"  # 落库供页面查看 | Persist for the UI
+        except Exception as exc:  # noqa: BLE001 - 风控校验失败不应中断交易 | Risk check failure must not stop trading
+            logger.warning(f"账户级风控校验失败({obj.symbol})：{exc}")  # 记录告警 | Log a warning
     allow_short = bool(obj.allow_short) if obj.mode == RunMode.PAPER.value else bool(obj.allow_short and obj.dry_run)  # 计算是否允许做空：实盘仅 dry_run 时允许 | Decide if shorting is allowed
     # 交易对规则（最小名义额等）来自币安 exchangeInfo，带进程缓存与 TTL：命中时是纯内存读，
     # 不会阻塞事件循环；查询失败退化为"无约束"，不因规则接口抖动而中断交易。
