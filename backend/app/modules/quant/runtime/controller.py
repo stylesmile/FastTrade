@@ -16,6 +16,7 @@
     SuccessResponse and return.
 """
 
+import asyncio  # 导入 asyncio（权限探测放线程执行）| Import asyncio for running the probe in a thread
 from typing import Annotated  # 从 typing 导入 Annotated | Import Annotated for dependency/parameter metadata
 
 from fastapi import APIRouter, Depends, Query, Security  # 从 fastapi 导入路由与依赖注入相关类型 | Import router and DI helpers
@@ -55,7 +56,7 @@ REAL_TRADING_PERMISSION = "module_quant:live:real"
 
 
 async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema, db: AsyncSession) -> None:
-    """实盘且关闭 dry-run 的实例，启动/手动 tick 时校验真实交易权限。
+    """实盘且关闭 dry-run 的实例，启动/手动 tick 时校验真实交易权限与密钥安全性。
 
     参数 | Parameters:
         strategy_id: 实例 ID | Instance ID.
@@ -63,7 +64,7 @@ async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema
         db: 数据库会话 | DB session.
 
     异常 | Raises:
-        CustomException: 缺少 module_quant:live:real 权限 | Missing the real-trading permission.
+        CustomException: 缺少 module_quant:live:real 权限，或密钥含提现权限 | Missing permission or unsafe key.
     """
     obj = await get_live_strategy(strategy_id, db)  # 查询实例 | Fetch the instance
     if obj.mode != "live" or bool(obj.dry_run):  # 模拟盘或 dry-run 不涉及真实资金 | Paper/dry-run needs no extra check
@@ -72,9 +73,54 @@ async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema
     if user is not None and bool(getattr(user, "is_superuser", False)):  # 超管直接放行 | Superuser bypasses
         return  # 放行 | Allow
     permissions = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 读取权限集合 | Read the permission set
-    if REAL_TRADING_PERMISSION in permissions or "*:*:*" in permissions:  # 命中权限 | Permission granted
-        return  # 放行 | Allow
-    raise CustomException(msg=f"该实例已关闭 dry-run，启动/运行需要额外权限：{REAL_TRADING_PERMISSION}")  # 拒绝 | Deny
+    if REAL_TRADING_PERMISSION not in permissions and "*:*:*" not in permissions:  # 未命中权限 | Permission missing
+        raise CustomException(msg=f"该实例已关闭 dry-run，启动/运行需要额外权限：{REAL_TRADING_PERMISSION}")  # 拒绝 | Deny
+    # 密钥安全性校验（审计 M9）：含提现权限的密钥一旦泄露损失更大，拒绝用于实盘。
+    # Key-safety check (audit M9): a key with withdrawal enabled is too risky for live trading.
+    try:
+        from ...utils.crypto_util import CryptoUtil  # 延迟导入避免循环依赖 | Lazy import to avoid cycles
+        from ..execution.exchange import validate_trading_permissions  # 导入权限校验纯函数 | Import the validator
+
+        api_key = CryptoUtil.decrypt(obj.api_key) if obj.api_key else ""  # 解密 Key | Decrypt the key
+        api_secret = CryptoUtil.decrypt(obj.api_secret) if obj.api_secret else ""  # 解密 Secret | Decrypt the secret
+        if api_key and api_secret:  # 配了密钥才校验 | Only validate when configured
+            restrictions = await asyncio.to_thread(_fetch_api_restrictions, api_key, api_secret)  # 查询权限 | Fetch restrictions
+            ok, reason = validate_trading_permissions(restrictions)  # 校验权限组合 | Validate the permission set
+            if not ok:  # 不安全 | Unsafe
+                raise CustomException(msg=reason)  # 拒绝 | Deny
+    except CustomException:  # 校验失败原样上抛 | Re-raise validation failures
+        raise  # 上抛 | Re-raise
+    except Exception:  # noqa: BLE001 - 校验过程异常不阻断启动，交由下单时报错 | Probe errors must not block startup
+        pass  # 放行 | Allow
+
+
+def _fetch_api_restrictions(api_key: str, api_secret: str) -> dict:
+    """同步查询币安账户 API 权限（在线程中执行，避免阻塞事件循环）。
+
+    参数 | Parameters:
+        api_key: API Key 明文 | Plaintext API key.
+        api_secret: API Secret 明文 | Plaintext API secret.
+
+    返回 | Returns:
+        dict: apiRestrictions 响应，失败返回空字典 | The restrictions payload, {} on failure.
+    """
+    import hashlib  # 导入哈希 | Import hashlib
+    import hmac  # 导入 HMAC | Import hmac
+    import time as _time  # 导入时间 | Import time
+    from urllib.parse import urlencode  # 导入参数编码 | Import urlencode
+
+    import httpx  # 导入 HTTP 客户端 | Import httpx
+
+    from ..execution.exchange import BINANCE_API_RESTRICTIONS_URL  # 导入接口地址 | Import the endpoint
+
+    params = {"timestamp": int(_time.time() * 1000), "recvWindow": 5000}  # 构造签名参数 | Build signed params
+    query = urlencode(params)  # 编码查询串 | Encode the query
+    signature = hmac.new(api_secret.encode(), query.encode(), hashlib.sha256).hexdigest()  # 计算签名 | Compute the signature
+    params["signature"] = signature  # 附加签名 | Append the signature
+    with httpx.Client(timeout=10.0, headers={"X-MBX-APIKEY": api_key, "User-Agent": "FastTradeQuant/1.0"}) as client:  # 创建客户端 | Create a client
+        response = client.get(BINANCE_API_RESTRICTIONS_URL, params=params)  # 查询权限 | Fetch restrictions
+        response.raise_for_status()  # 校验状态 | Check the status
+        return dict(response.json())  # 返回响应 | Return the payload
 
 
 @QuantLiveRouter.post(  # POST 创建实例 | POST to create an instance

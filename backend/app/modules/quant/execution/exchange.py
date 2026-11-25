@@ -854,3 +854,29 @@ def sum_trade_commission(trades: list[dict[str, Any]] | None, quote_asset: str =
         except (TypeError, ValueError):  # 转换失败跳过 | Skip unconvertible values
             continue  # 继续下一笔 | Continue
     return total  # 返回累计手续费 | Return the total
+
+# 币安账户 API 权限查询（审计 M9）：用于创建/启动实盘实例时校验密钥能力。
+# Binance account API restrictions endpoint (audit M9), used when creating/starting live instances.
+BINANCE_API_RESTRICTIONS_URL = "https://api.binance.com/sapi/v1/account/apiRestrictions"
+
+
+def validate_trading_permissions(restrictions: dict[str, Any] | None) -> tuple[bool, str]:
+    """校验密钥是否具备"可交易且安全"的权限组合（审计 M9）。
+
+    目的 | Purpose:
+        只读密钥或含提现权限的密钥用于实盘都不可接受：前者永远下单失败，
+        后者一旦泄露损失更大。此函数把判断逻辑收敛为纯函数便于测试。
+
+    参数 | Parameters:
+        restrictions: 币安 apiRestrictions 响应（可能为 None 表示查询失败）。
+
+    返回 | Returns:
+        tuple[bool, str]: (是否通过, 原因)。
+    """
+    if not restrictions:  # 查询失败时不阻断，交由后续下单报错 | Do not block when the probe failed
+        return True, "权限查询失败，跳过校验"
+    if restrictions.get("enableWithdrawals"):  # 含提现权限，风险过高 | Withdrawal enabled is too risky
+        return False, "该密钥开启了提现权限，出于安全考虑拒绝用于实盘，请改用仅交易权限的密钥"
+    if not restrictions.get("enableSpotAndFilterOrders", True):  # 现货交易被禁用 | Spot trading disabled
+        return False, "该密钥未开启现货交易权限，无法用于实盘下单"
+    return True, ""

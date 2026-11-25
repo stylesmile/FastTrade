@@ -102,6 +102,9 @@ _TICK_LOCKS: dict[int, asyncio.Lock] = {}  # 实例 ID -> 互斥锁 | Instance i
 # is mistaken for "already processed" and skipped. The claim lives in the last_risk_time column
 # (not a process-local dict) so replicas share one heartbeat and never duplicate a stop exit.
 _RISK_TICK_WINDOW = 30.0  # 风控心跳最小间隔（秒）| Minimum seconds between risk heartbeats
+# 手动 tick 的短窗占位（秒）：多副本同时点"运行一次"时避免同一信号重复下单（审计 M16）。
+# Short claim window for manual ticks, preventing duplicate orders across replicas (audit M16).
+_MANUAL_TICK_WINDOW = 10.0
 _SPOT_SHORT_WARNED: set[int] = set()  # 已告警"实盘现货禁空"的实例 ID | Instances already warned about spot shorting
 
 # 每实例上次对账的单调时刻（审计 M14）：每个 tick 都会新建 executor，
@@ -245,9 +248,20 @@ async def _claim_tick(  # 抢占本根 K 线的执行权 | Claim the right to ru
     last = obj.last_tick_time  # 上次 tick 时间 | Last tick time
     period = int(interval_seconds) if interval_seconds else interval_to_seconds(obj.interval)  # 周期秒数 | Bar period in seconds
     window = max(1.0, float(period) * 0.5)  # 半根 K 线的判定窗 | Half a bar
-    if force:  # 手动运行不写占位时间 | Manual runs must not claim the bar
-        await db.commit()  # 提交以释放行锁 | Commit to release the lock
-        return obj, True  # 直接放行 | Run immediately
+    if force:  # 手动运行：写独立的短窗占位，防止多副本同时点击重复下单（审计 M16）
+        # 不能完全不写占位：force 完全放行时，两个副本同时点"运行一次"会各自读同样的
+        # last_signal_bar，从而对同一信号下两次真实市价单。这里用 last_risk_time 之外的
+        # 短窗（10s）做互斥，同时不污染 last_tick_time（避免吞掉正常信号 tick）。
+        # A manual run must still take a short-lived claim: with no claim at all, two replicas
+        # clicking "run once" both read the same last_signal_bar and place the same real order
+        # twice. A 10s window serialises them without touching last_tick_time.
+        last_risk = obj.last_risk_time  # 复用共享列做手动占位 | Reuse the shared column for the manual claim
+        if last_risk is not None and (now - last_risk).total_seconds() < _MANUAL_TICK_WINDOW:  # 距上次手动/心跳过近 | Too close to the previous run
+            await db.commit()  # 提交（释放行锁）| Commit to release the lock
+            return obj, False  # 本轮跳过 | Skip this round
+        obj.last_risk_time = now  # 写入占位，其他副本可见 | Persist the claim for other replicas
+        await db.commit()  # 提交并释放锁 | Commit and release the lock
+        return obj, True  # 放行 | Run immediately
     if not touch:  # 风控心跳：只做短窗节流，绝不写 last_tick_time | Risk heartbeat: short throttle only, never touch last_tick_time
         # 心跳时间必须落库：进程内字典在多副本之间互不可见，各副本会各自判一次止损并重复平仓。
         # The heartbeat must persist: a process-local dict is invisible to other replicas, so each
