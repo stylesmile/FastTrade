@@ -760,6 +760,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         short_qty: float | None = None,  # 真实空头数量（现货恒为 0）| Real short quantity (always 0 on spot)
         total_fee: float | None = None,  # 真实累计手续费 | Real cumulative fee
         realized_pnl: float | None = None,  # 复算的已实现盈亏 | Recomputed realized PnL
+        long_cost: float | None = None,  # 复算的多头持仓成本 | Replayed long average cost
         price: float = 0.0,  # 最新价，用于成本与净值兜底 | Latest price for cost/equity fallbacks
     ) -> dict[str, float]:  # 返回修正项（空字典表示完全一致）| Return adjustments (empty when consistent)
         """用交易所真实状态覆盖账本，并返回所有修正项 | Overwrite the ledger with real exchange state and report the deltas.
@@ -802,6 +803,15 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
                 if real_long <= 0:  # 已无持仓 | Now flat
                     self.long_cost = 0.0  # 清零成本 | Reset cost
                     self.long_peak = 0.0  # 清零极值 | Reset the peak
+            # 成本校正独立于持仓量变化（审计 M3）：持仓量一致时成本仍可能因成交明细复算而不同，
+            # 只在"持仓量变了"时更新会留下错误成本，已实现盈亏与止损价长期失真。
+            # Cost correction is independent of the quantity delta (audit M3): the quantity can match
+            # while the cost is still wrong, and a stale cost distorts PnL and stop prices.
+            if real_long > 0:  # 仍持有仓位才校正成本 | Only correct the cost while holding
+                if long_cost is not None and float(long_cost) > 0:  # 有可信的复算成本 | A trustworthy replayed cost exists
+                    if abs(float(long_cost) - self.long_cost) > 1e-9:  # 超过容差才记录 | Record only past the tolerance
+                        adjustments["long_cost"] = float(long_cost) - self.long_cost  # 记录差异 | Record the delta
+                    self.long_cost = float(long_cost)  # 覆盖成本 | Overwrite the cost
                 elif self.long_cost <= 0 and price > 0:  # 有持仓但成本未知 | Holding with an unknown cost
                     self.long_cost = float(price)  # 用最新价兜底 | Fall back to the latest price
         if short_qty is not None:  # 校正空头持仓 | Correct the short position

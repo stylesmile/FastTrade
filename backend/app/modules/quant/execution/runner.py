@@ -925,6 +925,9 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         trustworthy = bool(replay) and bool(replay.get("complete")) and bool(replay.get("fees_complete")) and not truncated  # 复算是否可信 | Whether the replay is trustworthy
         real_fee = float(replay.get("total_fee") or 0.0) if trustworthy else None  # 可信时才校正手续费 | Correct fees only when trustworthy
         real_pnl = float(replay.get("realized_pnl") or 0.0) if trustworthy else None  # 可信时才校正盈亏 | Correct PnL only when trustworthy
+        # 复算的持仓成本（审计 M3）：可信时一并校正，避免账本长期沿用错误成本。
+        # Replayed average cost (audit M3): correct it too when the replay is trustworthy.
+        real_cost = float(replay.get("avg_cost") or 0.0) if trustworthy and replay.get("avg_cost") else None  # 复算成本 | Replayed cost
         if replay and not trustworthy:  # 不可信时记录原因，便于排查 | Log why the replay was rejected
             logger.warning(f"成交明细不足以校正盈亏({resolved})：complete={replay.get('complete')} fees_complete={replay.get('fees_complete')} truncated={truncated}")  # 记录原因 | Log the reason
 
@@ -938,6 +941,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             short_qty=0.0,  # 现货空头恒为 0 | Spot shorts are always 0
             total_fee=real_fee,  # 复算手续费 | Replayed fee
             realized_pnl=real_pnl,  # 复算盈亏 | Replayed PnL
+            long_cost=real_cost,  # 复算成本（审计 M3）| Replayed cost
             price=price,  # 最新价兜底成本 | Latest price for cost fallback
         )
 

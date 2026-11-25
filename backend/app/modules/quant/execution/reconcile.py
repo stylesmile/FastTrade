@@ -110,6 +110,7 @@ def replay_trades(  # 成交明细复算持仓与盈亏 | Replay trades into pos
             sells += 1  # 计数 | Count
     return {  # 返回复算结果 | Return the outcome
         "long_qty": qty,  # 复算持仓 | Replayed position
+        "avg_cost": cost,  # 复算持仓均价成本（审计 M3）| Replayed average cost
         "realized_pnl": realized,  # 复算已实现盈亏 | Replayed realized PnL
         "total_fee": fee_total,  # 复算累计手续费 | Replayed cumulative fee
         "complete": not oversold,  # 持仓窗口是否完整 | Whether the position window is complete
