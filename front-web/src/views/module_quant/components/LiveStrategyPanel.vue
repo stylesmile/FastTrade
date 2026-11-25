@@ -168,6 +168,14 @@
               运行一次
             </el-button>
             <el-button link @click="handleSelect(row)">详情</el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:update']"
+              link
+              type="warning"
+              @click="handleResetRisk(row)"
+            >
+              解除熔断
+            </el-button>
             <el-button v-hasPerm="['module_quant:live:delete']" link type="danger" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
@@ -407,6 +415,22 @@ const handleSelect = async (row: LiveRow) => {
 const loadTrades = async (id: number) => {
   const { data: res } = await QuantLiveAPI.trades(id);
   trades.value = res?.data ?? [];
+};
+
+/** 解除回撤熔断/强平状态（审计 M7）：熔断后实例会永久拒绝开仓，需显式确认。 */
+const handleResetRisk = async (row: LiveRow) => {
+  try {
+    await ElMessageBox.confirm(
+      `确定解除实例「${row.name}」的回撤熔断/强平状态？解除后将以当前净值重置峰值并允许重新开仓。`,
+      "解除风险状态",
+      { type: "warning", confirmButtonText: "解除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  await QuantLiveAPI.resetRisk(row.id);
+  ElMessage.success("风险状态已重置");
+  await fetchList();
 };
 
 const handleDelete = async (row: LiveRow) => {

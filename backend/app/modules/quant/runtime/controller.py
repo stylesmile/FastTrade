@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步数据库会话�
 from app.common.response import ResponseSchema, SuccessResponse  # 导入统一响应模型与成功响应构造器 | Import response schema and success builder
 from app.core.base_schema import AuthSchema  # 导入认证 Schema | Import AuthSchema for authenticated user injection
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限与数据库依赖 | Import permission and DB dependencies
+from app.core.exceptions import CustomException  # 导入业务异常（真实交易权限校验用）| Import CustomException for the real-trading guard
 from app.core.router_class import OperationLogRoute  # 导入带操作日志的路由类 | Import the operation-log route class
 
 from ..schema import (  # 从 schema 导入实时策略相关请求/响应模型 | Import live strategy request/response schemas
@@ -38,6 +39,7 @@ from .service import (  # 从 service 导入业务函数与单例调度器 | Imp
     get_live_strategy,  # 查询单个实例服务 | Get instance service
     list_live_strategies,  # 查询实例列表服务 | List instances service
     list_trade_records,  # 查询成交流水服务 | List trade records service
+    reset_risk_state,  # 解除熔断/强平状态服务 | Reset halted/liquidated service
     run_strategy_tick,  # 手动运行 tick 服务 | Manual tick service
     runtime_manager,  # 单例调度器 | Singleton runtime manager
     to_out,  # 模型转响应（脱敏）| Model-to-response (sanitize) helper
@@ -45,6 +47,33 @@ from .service import (  # 从 service 导入业务函数与单例调度器 | Imp
 )
 
 QuantLiveRouter = APIRouter(route_class=OperationLogRoute, prefix="/live", tags=["量化-实时策略"])  # 实时策略路由：带操作日志、前缀 /live | Live strategy router with op-log and /live prefix
+
+# 真实交易所需的额外权限码（审计 M19）：模拟盘与 dry-run 实例不需要。
+# Extra permission required for real trading (audit M19); paper and dry-run instances do not need it.
+REAL_TRADING_PERMISSION = "module_quant:live:real"
+
+
+async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema, db: AsyncSession) -> None:
+    """实盘且关闭 dry-run 的实例，启动/手动 tick 时校验真实交易权限。
+
+    参数 | Parameters:
+        strategy_id: 实例 ID | Instance ID.
+        auth: 认证用户 | Authenticated user.
+        db: 数据库会话 | DB session.
+
+    异常 | Raises:
+        CustomException: 缺少 module_quant:live:real 权限 | Missing the real-trading permission.
+    """
+    obj = await get_live_strategy(strategy_id, db)  # 查询实例 | Fetch the instance
+    if obj.mode != "live" or bool(obj.dry_run):  # 模拟盘或 dry-run 不涉及真实资金 | Paper/dry-run needs no extra check
+        return  # 无需额外校验 | No extra check needed
+    user = getattr(auth, "user", None)  # 取当前用户 | Current user
+    if user is not None and bool(getattr(user, "is_superuser", False)):  # 超管直接放行 | Superuser bypasses
+        return  # 放行 | Allow
+    permissions = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 读取权限集合 | Read the permission set
+    if REAL_TRADING_PERMISSION in permissions or "*:*:*" in permissions:  # 命中权限 | Permission granted
+        return  # 放行 | Allow
+    raise CustomException(msg=f"该实例已关闭 dry-run，启动/运行需要额外权限：{REAL_TRADING_PERMISSION}")  # 拒绝 | Deny
 
 
 @QuantLiveRouter.post(  # POST 创建实例 | POST to create an instance
@@ -194,6 +223,11 @@ async def start_live_strategy_controller(
         ResponseSchema[dict]: 含实例 ID 与状态 1 的响应 | Response with id and status 1.
     """
     await get_live_strategy(strategy_id, db)  # 先校验实例存在（不存在则抛异常）| Verify instance exists first
+    # 最小权限隔离（审计 M19）：启动一个"已关闭 dry-run 的实盘实例"等同于开始真实交易，
+    # 必须额外持有 module_quant:live:real 权限；模拟盘与 dry-run 实例不受影响。
+    # Least privilege (audit M19): starting a live instance with dry-run disabled means real
+    # trading, so it additionally requires module_quant:live:real.
+    await _require_real_trading_permission(strategy_id, auth=auth, db=db)  # 校验真实交易权限 | Enforce real-trading permission
     await runtime_manager.start(strategy_id)  # 启动实例轮询任务 | Start the polling task
     return SuccessResponse(data={"strategy_id": strategy_id, "status": 1}, msg="已启动")  # 返回已启动状态 | Return started status
 
@@ -251,6 +285,10 @@ async def tick_live_strategy_controller(
     返回 | Returns:
         ResponseSchema[dict]: 含 tick 结果字典的响应 | Response with the tick result dict.
     """
+    # 手动运行一次在真实实盘上等于立即下市价单，必须额外校验真实交易权限（审计 M19/F2）
+    # A manual tick on a real live instance places market orders immediately, so it requires the
+    # extra real-trading permission (audit M19/F2).
+    await _require_real_trading_permission(strategy_id, auth=auth, db=db)  # 校验真实交易权限 | Enforce real-trading permission
     result = await run_strategy_tick(strategy_id, db=db, force=True)  # 手动运行绕过多实例占位，强制跑一次 | Manual runs bypass the multi-instance claim
     return SuccessResponse(data=result.to_dict(), msg="运行完成")  # 将结果转字典并包装响应 | Convert result to dict and wrap response
 
@@ -283,6 +321,34 @@ async def list_trade_records_controller(
     """
     items = await list_trade_records(db, strategy_id=strategy_id, limit=limit)  # 调用服务查询成交流水 | Call service to list trade records
     return SuccessResponse(data=[QuantTradeRecordOutSchema.model_validate(item) for item in items], msg="查询成功")  # 逐条校验为响应模型并包装 | Validate each into output schema and wrap
+
+
+@QuantLiveRouter.post(  # POST 解除熔断/强平 | POST to reset halted/liquidated
+    "/reset-risk/{strategy_id}",  # 解除路径（含实例 ID）| Reset path with strategy id
+    summary="解除实例的回撤熔断/强平状态",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[dict],  # 响应模型（字典）| Response model (dict)
+)
+async def reset_risk_state_controller(
+    strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:update"]))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
+):
+    """解除实例的回撤熔断/强平状态（审计 M7）。
+
+    目的 | Purpose:
+        熔断或强平后账本的 halted/liquidated 会随快照持久化，实例将永久拒绝开仓。
+        该端点清除这两个标志并以当前净值重置峰值，避免只能删除重建。
+
+    参数 | Parameters:
+        strategy_id: 实例 ID | Instance ID.
+        auth: 认证用户（含更新权限）| Authenticated user with update permission.
+        db: 自动提交数据库会话 | Autocommit DB session.
+
+    返回 | Returns:
+        ResponseSchema[dict]: 含解除前的标志状态 | Previous flag states.
+    """
+    result = await reset_risk_state(strategy_id, db=db)  # 调用服务解除风控状态 | Call the service to reset risk state
+    return SuccessResponse(data=result, msg="风险状态已重置")  # 包装成功响应 | Wrap the success response
 
 
 @QuantLiveRouter.delete(  # DELETE 删除实例 | DELETE to remove an instance

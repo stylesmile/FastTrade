@@ -63,6 +63,14 @@ export const QuantLiveAPI = {
     });
   },
 
+  /** 解除回撤熔断/强平状态（审计 M7） */
+  resetRisk(id: number) {
+    return request<ApiResponse<{ strategy_id: number; previous: Record<string, boolean> }>>({
+      url: `${API_PATH}/reset-risk/${id}`,
+      method: "post",
+    });
+  },
+
   /** 查询成交流水 */
   trades(id: number, limit = 200) {
     return request<ApiResponse<QuantLiveTradeRecord[]>>({

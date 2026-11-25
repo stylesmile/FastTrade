@@ -509,6 +509,37 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     await db.commit()  # 提交删除 | Commit the deletion
 
 
+async def reset_risk_state(strategy_id: int, *, db: AsyncSession) -> dict[str, Any]:
+    """解除实例的回撤熔断/强平标志（审计 M7）。
+
+    目的 | Purpose:
+        触发一次 max_drawdown 熔断或强平后，`AccountLedger.halted/liquidated` 随快照持久化，
+        实例会永久拒绝开仓，只能删除重建（历史绩效与流水全部作废）。
+        本函数清空这两个标志并以当前净值重置峰值，让实例可以继续运行。
+
+    参数 | Parameters:
+        strategy_id: 实例 ID | Instance ID.
+        db: 数据库会话 | Async DB session.
+
+    返回 | Returns:
+        dict[str, Any]: 含实例 ID 与解除前的标志状态 | Instance id and previous flags.
+
+    异常 | Raises:
+        CustomException: 实例不存在或已删除 | Instance missing or deleted.
+    """
+    obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
+    account = dict(obj.account or {})  # 读取账户快照 | Read the account snapshot
+    previous = {"halted": bool(account.get("halted")), "liquidated": bool(account.get("liquidated"))}  # 记录原状态 | Record previous flags
+    # 用账本对象执行 resume，保证峰值重置口径与账本内部逻辑一致
+    ledger = AccountLedger.from_snapshot(account, fee_rate=obj.fee_rate, slippage=obj.slippage)  # 从快照恢复账本 | Restore the ledger
+    ledger.resume()  # 清除熔断/强平并重置峰值 | Clear flags and re-base the peak
+    obj.account = ledger.snapshot(price=float((obj.last_result or {}).get("price") or 0.0))  # 写回新快照 | Persist the new snapshot
+    obj.last_error = None  # 清空错误，便于观察后续运行 | Clear the error for a clean restart
+    await db.commit()  # 提交 | Commit
+    logger.warning(f"量化实例风险状态已重置({strategy_id})：{previous}")  # 记录审计日志 | Log for auditing
+    return {"strategy_id": strategy_id, "previous": previous}  # 返回结果 | Return the result
+
+
 async def list_trade_records(
     db: AsyncSession,
     *,
