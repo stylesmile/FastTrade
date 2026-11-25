@@ -680,7 +680,7 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
             return round(max(price, 0.0), 8)  # 仅裁精度 | Trim precision only
         return round(math.floor(price / tick) * tick, 8)  # 向下取整到 tick 整数倍 | Floor to a tick multiple
 
-    def check_order(self, symbol: str, qty: float, price: float) -> tuple[bool, str]:  # 下单前校验 | Pre-trade order validation
+    def check_order(self, symbol: str, qty: float, price: float, *, skip_min_notional: bool = False) -> tuple[bool, str]:  # 下单前校验 | Pre-trade order validation
         """按交易所过滤器校验一笔市价单是否会被接受 | Validate a market order against exchange filters.
 
         目的 | Purpose:
@@ -709,7 +709,7 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
         rules = self.symbol_info(symbol)  # 读取规则 | Read the rules
         min_notional = float(rules.get("min_notional") or 0.0)  # 最小名义额 | Minimum notional
         max_notional = float(rules.get("max_notional") or 0.0)  # 最大名义额 | Maximum notional
-        if min_notional > 0 and notional < min_notional:  # 名义额不足 | Notional below the floor
+        if min_notional > 0 and notional < min_notional and not skip_min_notional:  # 名义额不足（平仓单可豁免）| Below the floor unless exempt
             return False, f"下单名义额 {notional:.8g} 低于交易所最小要求 {min_notional}"  # 返回名义额原因 | Return the notional reason
         if max_notional > 0 and notional > max_notional:  # 名义额超过上限 | Notional above the cap
             return False, f"下单名义额 {notional:.8g} 超过交易所上限 {max_notional}"  # 返回超限原因 | Return the cap reason

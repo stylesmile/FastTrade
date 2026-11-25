@@ -708,7 +708,12 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             if capped_qty is None:  # 深度为 0 表示当前不可成交 | Zero depth means nothing is fillable now
                 raise CustomException(msg="盘口深度不足，已跳过下单")  # 抛出深度不足异常 | Raise a depth error
             qty = self._client.normalize_qty(symbol, capped_qty, market=True)  # 按 MARKET_LOT_SIZE 规整数量 | Normalize against MARKET_LOT_SIZE
-            accepted, reason = self._client.check_order(symbol, qty, price)  # 本地预校验过滤器 | Pre-validate against exchange filters
+            # 平仓单豁免最小名义额（审计 M11）：小仓位/被深度截断后的残余仓位若被 minNotional
+            # 拒单，止损就发不出去，仓位会永久残留。开仓单仍然校验，避免碎单。
+            # Exit orders are exempt from the minimum notional (audit M11): rejecting a small
+            # remainder would leave the position stranded. Entries keep the floor to avoid dust.
+            is_exit = order.side in {"sell", "buycover"} and order.reason not in {"entry_long", "entry_short"}
+            accepted, reason = self._client.check_order(symbol, qty, price, skip_min_notional=is_exit)  # 本地预校验过滤器（平仓豁免最小名义额）| Pre-validate filters (exits skip the notional floor)
             if not accepted:  # 不满足交易所规则 | Exchange rules not satisfied
                 raise CustomException(msg=reason or "订单未通过交易所过滤器校验")  # 抛出校验失败异常 | Raise a validation error
             result = await asyncio.to_thread(  # 将同步下单放到线程中执行 | Run synchronous order placement in a thread
