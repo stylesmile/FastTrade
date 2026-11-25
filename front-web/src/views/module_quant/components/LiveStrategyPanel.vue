@@ -314,7 +314,10 @@ import { formatDateTime } from "@utils/common";
 
 const props = defineProps<{ mode: "paper" | "live" }>();
 
-const intervals = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+// 与后端 schema.BINANCE_INTERVALS 保持一致（审计 F12）：此前前端硬编码 7 种，
+// 用户无法创建 3m/2h/6h 等策略，通过 API 创建的实例也显示不出当前值。
+// Kept in sync with backend schema.BINANCE_INTERVALS (audit F12).
+const intervals = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"];
 const items = ref<QuantLiveStrategyTable[]>([]);
 const strategies = ref<QuantStrategyTable[]>([]);
 const listLoading = ref(false);
