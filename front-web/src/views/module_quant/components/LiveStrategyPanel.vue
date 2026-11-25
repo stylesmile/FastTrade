@@ -49,6 +49,10 @@
         <el-form-item label="手续费率">
           <el-input-number v-model="form.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
         </el-form-item>
+        <el-form-item label="滑点">
+          <el-input-number v-model="form.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
+          <span class="ml-2 text-xs text-gray-500">0 表示不模拟滑点</span>
+        </el-form-item>
         <el-form-item label="杠杆">
           <el-input-number
             v-model="form.leverage"
@@ -297,7 +301,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import QuantLiveAPI, {
   type QuantLiveStrategyForm,
@@ -316,6 +320,7 @@ const strategies = ref<QuantStrategyTable[]>([]);
 const listLoading = ref(false);
 const creating = ref(false);
 const tickingId = ref<number | null>(null);
+let pollTimer: number | null = null;  // 自动刷新定时器（审计 F7）| Auto-refresh timer
 const current = ref<QuantLiveStrategyTable | null>(null);
 const trades = ref<QuantLiveTradeRecord[]>([]);
 
@@ -588,5 +593,19 @@ const handleDelete = async (row: LiveRow) => {
 onMounted(() => {
   void fetchList();
   void fetchStrategies();
+  // 运行中的实例净值/最近 tick 需要持续更新（审计 F7）：仅在存在运行中实例时每 10s 刷新，
+  // 避免无意义轮询；页面卸载时清理定时器。
+  // Running instances need live updates (audit F7): poll every 10s only while something is
+  // running, and clear the timer on unmount.
+  pollTimer = window.setInterval(() => {
+    if (items.value.some((item) => item.status === 1)) void fetchList();
+  }, 10000);
+});
+
+onBeforeUnmount(() => {
+  if (pollTimer != null) {
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
 });
 </script>
