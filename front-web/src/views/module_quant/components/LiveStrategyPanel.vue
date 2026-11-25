@@ -538,6 +538,8 @@ const handleEditSubmit = async () => {
     const payload: QuantLiveStrategyUpdateForm = { ...editForm.value };
     if (!payload.api_key) delete payload.api_key;
     if (!payload.api_secret) delete payload.api_secret;
+    // 切换为真实交易需显式确认（审计 M21），后端会校验该标记
+    if (turningReal) payload.confirm_real_trading = true;
     await QuantLiveAPI.update(editingId.value, payload);
     ElMessage.success("已保存");
     editVisible.value = false;

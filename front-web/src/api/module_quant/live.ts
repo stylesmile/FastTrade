@@ -197,6 +197,8 @@ export interface QuantLiveStrategyUpdateForm {
   api_key?: string;
   api_secret?: string;
   description?: string;
+  /** 确认切换为真实交易（dry_run=False 时必填 true，审计 M21）| Real-trading confirmation */
+  confirm_real_trading?: boolean;
 }
 
 export interface QuantLiveTradeRecord {
