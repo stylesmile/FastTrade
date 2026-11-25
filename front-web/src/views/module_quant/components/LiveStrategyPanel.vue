@@ -171,6 +171,14 @@
             <el-button
               v-hasPerm="['module_quant:live:update']"
               link
+              type="primary"
+              @click="handleEdit(row)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:update']"
+              link
               type="danger"
               @click="handleFlatten(row)"
             >
@@ -190,8 +198,7 @@
       </el-table>
     </el-card>
 
-    <el-card v-if="current" ref="detailCardRef" shadow="never">
-      <template #header>
+    <el-card v-if="current" ref="detailCardRef" shadow="never">      <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">实例详情：{{ current.name }}</span>
           <el-button link @click="current = null; trades = []">关闭</el-button>
@@ -230,6 +237,18 @@
         </div>
         <pre class="p-2 bg-gray-50 border rounded text-xs overflow-auto max-h-32">{{ (current.last_result.logs || []).join("\n") || "（无策略日志）" }}</pre>
         <div v-if="current.last_result.error" class="text-xs text-red-500 mt-1">{{ current.last_result.error }}</div>
+        <!-- 未成交明细与成交口径（审计 F5）：后端刻意记录这些透明度信息，此前前端完全不展示 -->
+        <div v-if="unfilledRows.length" class="mt-2">
+          <div class="text-xs text-orange-600 mb-1">未成交明细（{{ unfilledRows.length }} 笔）</div>
+          <el-table :data="unfilledRows" border size="small" max-height="140">
+            <el-table-column prop="side" label="方向" width="90" />
+            <el-table-column prop="qty" label="未成交数量" width="130" />
+            <el-table-column prop="reason" label="原因" min-width="160" />
+          </el-table>
+        </div>
+        <div v-if="current.last_result.fill_basis" class="text-xs text-gray-500 mt-1">
+          成交口径：{{ fillBasisText(current.last_result.fill_basis) }}
+        </div>
       </div>
       <div class="text-xs text-gray-500 mb-1">成交流水</div>
       <el-table :data="trades" border stripe size="small" max-height="300">
@@ -242,6 +261,38 @@
         <el-table-column prop="reason" label="原因" min-width="140" />
       </el-table>
     </el-card>
+
+    <!-- 编辑实例（审计 F3）：后端 update 接口此前完全没有前端入口 -->
+    <el-dialog v-model="editVisible" title="编辑实例" width="520px">
+      <el-form :model="editForm" label-width="100px">
+        <el-form-item label="实例名称">
+          <el-input v-model="editForm.name" placeholder="实例名称" />
+        </el-form-item>
+        <el-form-item label="手续费率">
+          <el-input-number v-model="editForm.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" />
+        </el-form-item>
+        <el-form-item label="滑点">
+          <el-input-number v-model="editForm.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" />
+        </el-form-item>
+        <el-form-item v-if="mode === 'live'" label="dry-run">
+          <el-switch v-model="editForm.dry_run" />
+          <span class="ml-2 text-xs text-gray-500">{{ editForm.dry_run ? "模拟" : "真实下单" }}</span>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="editForm.description" type="textarea" :rows="2" placeholder="备注" />
+        </el-form-item>
+        <el-form-item v-if="mode === 'live'" label="API Key">
+          <el-input v-model="editForm.api_key" type="password" show-password placeholder="留空表示不修改" />
+        </el-form-item>
+        <el-form-item v-if="mode === 'live'" label="API Secret">
+          <el-input v-model="editForm.api_secret" type="password" show-password placeholder="留空表示不修改" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="handleEditSubmit">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -251,6 +302,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import QuantLiveAPI, {
   type QuantLiveStrategyForm,
   type QuantLiveStrategyTable,
+  type QuantLiveStrategyUpdateForm,
   type QuantLiveTradeRecord,
 } from "@api/module_quant/live.ts";
 import { QuantBacktestAPI, type QuantStrategyTable } from "@api/module_quant/backtest.ts";
@@ -266,6 +318,16 @@ const creating = ref(false);
 const tickingId = ref<number | null>(null);
 const current = ref<QuantLiveStrategyTable | null>(null);
 const trades = ref<QuantLiveTradeRecord[]>([]);
+
+/** 未成交明细（审计 F5）：后端在 last_result.unfilled 中记录，此前前端不展示。 */
+const unfilledRows = computed<Array<Record<string, unknown>>>(() => {
+  const rows = current.value?.last_result?.unfilled;
+  return Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+});
+
+/** 成交口径文案（审计 F5）。 */
+const fillBasisText = (basis?: string): string =>
+  ({ next_open: "下一根开盘价（精确）", mid_fallback: "盘口中间价（近似，已补半价差）" })[basis ?? ""] ?? basis ?? "-";
 /** 详情卡片 DOM 引用：详情卡片位于页面底部，打开后需滚动定位，否则用户看不到变化 */
 const detailCardRef = ref<{ $el?: HTMLElement } | null>(null);
 
@@ -425,8 +487,59 @@ const loadTrades = async (id: number) => {
   trades.value = res?.data ?? [];
 };
 
-/** 一键平仓（审计 F4）：立即市价平掉全部持仓，需强确认。 */
-const handleFlatten = async (row: LiveRow) => {
+/* ---------- 编辑实例（审计 F3） ---------- */
+const editVisible = ref(false);  // 编辑对话框显隐 | Edit dialog visibility
+const editSaving = ref(false);  // 保存中 | Saving flag
+const editingId = ref<number | null>(null);  // 正在编辑的实例 ID | Instance id being edited
+const editForm = ref<QuantLiveStrategyUpdateForm>({});  // 编辑表单 | Edit form
+
+/** 打开编辑对话框：仅回填可修改字段，密钥留空表示不修改。 */
+const handleEdit = (row: LiveRow) => {
+  editingId.value = row.id;
+  editForm.value = {
+    name: row.name,
+    fee_rate: row.fee_rate,
+    slippage: row.slippage,
+    dry_run: row.dry_run,
+    description: row.description ?? "",
+    api_key: "",
+    api_secret: "",
+  };
+  editVisible.value = true;
+};
+
+/** 保存编辑：关闭 dry-run 需二次确认（等价于把实例切到真实交易）。 */
+const handleEditSubmit = async () => {
+  if (editingId.value == null) return;
+  const target = items.value.find((item) => item.id === editingId.value);
+  const turningReal = props.mode === "live" && target?.dry_run !== false && editForm.value.dry_run === false;
+  if (turningReal) {
+    try {
+      await ElMessageBox.confirm(
+        "关闭 dry-run 后，该实例下一次 tick 将真实下单并使用真实资金，确认保存？",
+        "切换为真实交易",
+        { type: "warning", confirmButtonText: "确认切换", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
+  editSaving.value = true;
+  try {
+    // 密钥留空时不提交该字段，避免后端把空串当作"清空密钥"
+    const payload: QuantLiveStrategyUpdateForm = { ...editForm.value };
+    if (!payload.api_key) delete payload.api_key;
+    if (!payload.api_secret) delete payload.api_secret;
+    await QuantLiveAPI.update(editingId.value, payload);
+    ElMessage.success("已保存");
+    editVisible.value = false;
+    await fetchList();
+  } finally {
+    editSaving.value = false;
+  }
+};
+
+/** 一键平仓（审计 F4）：立即市价平掉全部持仓，需强确认。 */const handleFlatten = async (row: LiveRow) => {
   const realTrade = needsRealTradeConfirm(row);
   try {
     await ElMessageBox.confirm(

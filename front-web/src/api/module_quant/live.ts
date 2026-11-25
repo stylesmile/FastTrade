@@ -134,6 +134,10 @@ export interface QuantTickResult {
   }>;
   logs: string[];
   rejected: string[];
+  /** 未成交明细（深度不足/最小名义额/补单失败等）| Unfilled details */
+  unfilled?: Array<{ side: string; qty: number; reason: string }>;
+  /** 本次成交价口径：next_open（精确）或 mid_fallback（近似）| Fill-price basis */
+  fill_basis?: string;
   error: string | null;
   tick_time: string;
   /** 本次运行生效的杠杆倍数 */
