@@ -1004,6 +1004,51 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         return self.ledger.snapshot(price=price)  # 委托账本导出快照（传价才能算出净值）| Delegate to ledger snapshot with price for equity
 
 
+def walk_book_fill(
+    qty: float,
+    levels: list[tuple[float, float]] | None,
+) -> tuple[float, float] | None:
+    """按多档盘口逐档吃单，返回加权成交均价与可成交量（审计 P1）。
+
+    目的 | Purpose:
+        L1 单档模型对"大单"系统性偏乐观：只按买一/卖一量截断，价格仍按单一价。
+        真实撮合会逐档吃单、均价变差。本函数按档位顺序消耗流动性并计算加权均价。
+
+    参数 | Parameters:
+        qty: 请求数量 | Requested quantity.
+        levels: 从最优档开始的 (价格, 数量) 列表；None 或空表示不可用。
+            | (price, size) levels starting from the best; None/empty means unavailable.
+
+    返回 | Returns:
+        tuple[float, float] | None: (加权成交均价, 可成交数量)；完全无流动性时返回 None。
+
+    说明 | Notes:
+        仅在显式传入多档数据时使用；调用方仍可用 L1 的 `_cap_by_depth` 保持旧口径。
+        Only used when multi-level data is supplied; callers may keep the L1 path.
+    """
+    if not levels:  # 无多档数据 | No multi-level data
+        return None
+    remaining = max(0.0, float(qty))  # 剩余待成交 | Remaining quantity
+    if remaining <= 0:  # 数量无效 | Invalid quantity
+        return None
+    filled = 0.0  # 已成交量 | Filled quantity
+    notional = 0.0  # 累计成交额 | Accumulated notional
+    for price, size in levels:  # 逐档吃单 | Walk the levels
+        px = float(price)
+        sz = float(size)
+        if px <= 0 or sz <= 0:  # 跳过无效档 | Skip invalid levels
+            continue
+        take = min(remaining, sz)  # 本档可吃量 | Quantity taken from this level
+        notional += take * px  # 累加成交额 | Accumulate notional
+        filled += take  # 累加成交量 | Accumulate quantity
+        remaining -= take  # 扣减剩余 | Reduce remaining
+        if remaining <= 1e-12:  # 已满足 | Fully filled
+            break
+    if filled <= 1e-12:  # 完全无流动性 | No liquidity at all
+        return None
+    return notional / filled, filled  # 加权均价与可成交量 | Weighted average price and filled quantity
+
+
 def _cap_by_depth(order: OrderRequest, depth: tuple[float, float] | None) -> float | None:  # 按盘口深度裁剪成交量 | Cap the fill quantity by book depth
     """按 L1 盘口深度给成交量设上限 | Cap the fill quantity by the L1 book depth.
 
