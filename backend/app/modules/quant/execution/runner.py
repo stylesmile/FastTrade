@@ -653,6 +653,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         api_key: str = "",  # 解密后的币安 API Key | Decrypted Binance API key
         api_secret: str = "",  # 解密后的币安 API Secret | Decrypted Binance API secret
         dry_run: bool = True,  # 是否模拟运行，默认 True | Whether to dry-run, default True
+        max_price_deviation: float = 0.0,  # 开仓最大价格偏离比例，0 表示不启用 | Max entry price deviation, 0 disables
     ) -> None:  # 构造器无返回值 | Constructor returns None
         """初始化实盘执行器 | Initialize the live executor.
 
@@ -667,6 +668,9 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         """
         self.ledger = ledger  # 保存账本引用 | Store ledger reference
         self.dry_run = dry_run  # 保存 dry_run 开关 | Store dry-run flag
+        # 开仓成交价相对信号价的最大偏离比例（审计 M12）；0 表示不启用该保护。
+        # Max allowed deviation between fill and signal price for entries (audit M12); 0 disables.
+        self.max_price_deviation = max(0.0, float(max_price_deviation))  # 偏离阈值 | Deviation threshold
         self._client = None  # 初始化下单客户端为 None | Init order client to None
         self._last_sync = 0.0  # 上次与交易所对账的单调时刻（节流用）| Last reconciliation time for throttling
         if not dry_run:  # 仅非 dry_run 时创建真实下单客户端 | Create real client only when not dry-run
@@ -704,6 +708,32 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             # fail closed, otherwise the venue rejects it and the stop silently never fires.
             if not symbol:  # 交易对缺失 | Symbol missing
                 raise CustomException(msg="实盘下单缺少交易对（symbol 为空），已拒绝下单")  # 明确拒绝 | Refuse explicitly
+            # 盘口缺失/过期时 `_cap_by_depth` 会返回原量（视为"无约束"）。这在实盘是危险的：
+            # 断线、冷启动、薄盘口恰恰是最不该假设"无限流动性"的时刻，大市价单会扫穿多档。
+            # 因此开仓单在无深度时 fail-closed；平仓/止损单必须放行，否则敞口无法收敛。
+            # A missing/stale book makes _cap_by_depth return the full quantity ("unconstrained").
+            # That is dangerous live: disconnected, cold-start or thin books are exactly when
+            # unlimited liquidity must not be assumed. Entries fail closed; exits must still run.
+            _is_exit_side = order.side in {"sell", "buycover"} and order.reason not in {"entry_long", "entry_short"}
+            # 成交价偏离保护（审计 M12）：WS 断流/REST 兜底时解析价可能已远离真实盘口，
+            # 此时按该价下市价单会以明显偏差成交。开仓单在偏离超过阈值时拒绝；
+            # 平仓/止损单放行（收敛敞口优先于价格优化）。阈值为 0 表示不启用。
+            # Price-deviation guard (audit M12): after a WS outage the resolved price may be far
+            # from the real book. Entries are rejected beyond the threshold; exits always run.
+            # A threshold of 0 disables the guard.
+            if self.max_price_deviation > 0 and not _is_exit_side:  # 启用保护且为开仓单 | Guard enabled and this is an entry
+                ref = float(order.signal_price or 0.0)  # 信号价 | Signal price
+                if ref > 0 and price > 0:  # 两价都有效 | Both prices valid
+                    deviation = abs(price - ref) / ref  # 相对偏离 | Relative deviation
+                    if deviation > self.max_price_deviation:  # 超过阈值 | Beyond the threshold
+                        raise CustomException(
+                            msg=(
+                                f"成交价偏离信号价 {deviation:.2%} 超过阈值 "
+                                f"{self.max_price_deviation:.2%}（信号 {ref:g} / 现价 {price:g}），已拒绝开仓"
+                            )
+                        )  # 拒绝开仓 | Refuse the entry
+            if depth is None and not _is_exit_side:  # 无盘口且为开仓单 | No book and this is an entry
+                raise CustomException(msg="盘口深度不可用，已拒绝开仓（避免扫穿多档）")  # 拒绝开仓 | Refuse the entry
             capped_qty = _cap_by_depth(order, depth)  # 先按盘口深度裁剪，避免市价单扫穿挂单 | Cap by depth so a market order cannot sweep the book
             if capped_qty is None:  # 深度为 0 表示当前不可成交 | Zero depth means nothing is fillable now
                 raise CustomException(msg="盘口深度不足，已跳过下单")  # 抛出深度不足异常 | Raise a depth error
