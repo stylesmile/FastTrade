@@ -55,7 +55,7 @@ ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger re
 
 from ..execution.account_risk import AccountRiskLimits, evaluate_account_risk  # 导入账户级全局风控（审计 M8）| Import account-level risk
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
-from ..execution.exchange import symbol_rules  # 导入交易对规则查询（最小名义额）| Import the venue-rules lookup
+from ..execution.exchange import fetch_api_restrictions, symbol_rules, validate_trading_permissions  # 导入交易对规则、密钥权限查询与校验 | Import venue rules plus key-permission probe and validator
 from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
 from ..execution.runner import LiveExecutor, PaperExecutor, TickResult, run_tick  # 导入执行器与 tick 驱动 | Import executors and the tick driver
@@ -404,6 +404,20 @@ async def create_live_strategy(
             raise CustomException(msg=f"已存在同名{params.mode}实例「{params.name}」，请换一个名称")  # 拒绝 | Reject
 
     symbol = params.symbol.replace("/", "").replace("_", "").upper()  # 规范化交易对：去分隔符并转大写 | Normalize symbol: strip separators, uppercase
+    # 创建即真实下单的实例必须校验密钥（审计 M22）：live 且 dry_run=False 时，
+    # 若密钥含提现权限或未开启现货交易，后续每根 bar 都会失败，不如在创建时直接拒绝。
+    # An instance created for real trading must validate its key (audit M22): a key with
+    # withdrawal enabled or without spot trading would fail every bar, so reject it up front.
+    if params.mode == "live" and not params.dry_run and params.api_key and params.api_secret:  # 真实下单且有密钥 | Real trading with a key
+        try:  # 探测失败不阻断创建（网络问题不应阻塞用户）| Probe failure must not block creation
+            restrictions = await asyncio.to_thread(fetch_api_restrictions, params.api_key, params.api_secret)  # 查询权限 | Fetch restrictions
+            ok, reason = validate_trading_permissions(restrictions)  # 校验权限组合 | Validate permissions
+            if not ok:  # 不安全 | Unsafe
+                raise CustomException(msg=reason)  # 拒绝创建 | Reject creation
+        except CustomException:  # 校验不通过原样上抛 | Re-raise validation failures
+            raise  # 上抛 | Re-raise
+        except Exception:  # noqa: BLE001 - 探测异常不阻断创建 | Probe errors must not block creation
+            pass  # 放行 | Allow
     # 杠杆：1 表示现货全额，>1 表示合约保证金交易；账本按此倍数决定保证金占用与强平判定
     # Leverage: 1 is fully funded spot, >1 is margin trading; the ledger uses it for margin and liquidation.
     ledger = AccountLedger(params.initial_cash, fee_rate=params.fee_rate, slippage=params.slippage, leverage=params.leverage)  # 按初始资金/费率/滑点/杠杆建账户账本 | Build ledger from cash, fee, slippage and leverage

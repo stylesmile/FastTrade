@@ -880,3 +880,33 @@ def validate_trading_permissions(restrictions: dict[str, Any] | None) -> tuple[b
     if not restrictions.get("enableSpotAndFilterOrders", True):  # 现货交易被禁用 | Spot trading disabled
         return False, "该密钥未开启现货交易权限，无法用于实盘下单"
     return True, ""
+
+
+def fetch_api_restrictions(api_key: str, api_secret: str) -> dict:
+    """同步查询币安账户 API 权限（调用方应放线程执行）| Query Binance API restrictions synchronously.
+
+    参数 | Parameters:
+        api_key: API Key 明文 | Plaintext API key.
+        api_secret: API Secret 明文 | Plaintext API secret.
+
+    返回 | Returns:
+        dict: apiRestrictions 响应 | The restrictions payload.
+
+    异常 | Raises:
+        CustomException: 查询失败 | Raised when the lookup fails.
+    """
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    params: dict[str, Any] = {"timestamp": int(time.time() * 1000), "recvWindow": 5000}
+    query = urlencode(params)
+    signature = hmac.new(api_secret.encode(), query.encode(), hashlib.sha256).hexdigest()
+    params["signature"] = signature
+    try:
+        with httpx.Client(timeout=10.0, headers={"X-MBX-APIKEY": api_key, "User-Agent": "FastTradeQuant/1.0"}) as client:
+            response = client.get(BINANCE_API_RESTRICTIONS_URL, params=params)
+            response.raise_for_status()
+            return dict(response.json())
+    except (httpx.HTTPError, ValueError) as exc:
+        raise CustomException(msg=f"密钥权限查询失败：{exc}") from exc
