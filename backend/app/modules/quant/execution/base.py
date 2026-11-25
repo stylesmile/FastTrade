@@ -373,7 +373,11 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             "short_proceeds": self.short_proceeds,  # 空头均价所得 | Average short proceeds
             "realized_pnl": self.realized_pnl,  # 累计已实现盈亏 | Cumulative realized PnL
             "total_fee": self.total_fee,  # 累计手续费 | Cumulative total fee
-            "equity": self.equity_at(price) if price > 0 else 0.0,  # 价格有效时算净值，否则 0 | Equity when price valid, else 0
+            # 有价格时按市价计净值；无价格时回退初始资金（创建时无持仓，净值等于本金），
+            # 避免落库 equity=0 导致前端把每个实例都显示成 -100%。
+            # With a price, value at market; without one, fall back to the initial cash (no position
+            # at creation), so the UI never shows every instance as -100%.
+            "equity": self.equity_at(price) if price > 0 else self.initial_cash,  # 净值：无价回退本金 | Equity, falling back to initial cash
             "long_peak": self.long_peak,  # 多头持仓期最高价（移动止损用）| Highest price while long (trailing stop)
             "short_trough": self.short_trough,  # 空头持仓期最低价（移动止损用）| Lowest price while short (trailing stop)
             "peak_equity": self.peak_equity,  # 净值历史峰值（回撤熔断用）| Equity peak (drawdown breaker)
@@ -666,6 +670,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         low: float | None = None,  # 本根最低价 | Bar low
         high: float | None = None,  # 本根最高价 | Bar high
         stop_fill_at_market: bool = False,  # 止损是否按"发现时市价"成交 | Whether stops fill at the price seen on detection
+        symbol: str = "",  # 交易对：实盘下单必须携带，否则交易所拒单 | Symbol required for real orders
     ) -> list[tuple[OrderRequest, float]]:  # 返回 (订单, 成交价) 列表 | Return (order, fill price) pairs
         """评估止损/移动止损/回撤熔断，返回需要立即成交的平仓订单 | Evaluate stops and return forced exits.
 
@@ -711,10 +716,10 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
                 self.halted = True  # 强平后禁止再交易 | No more trading after liquidation
                 if self.long_qty > 0:  # 多头强平 | Liquidate the long
                     fill = open_price if stop_fill_at_market else gap_fill_price(open_price, liq_price, True)  # 市价口径或跳空强平价 | Market or gap-adjusted price
-                    orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=liq_price, reason="liquidation"), fill))  # 市价全平 | Flatten at market
+                    orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=liq_price, reason="liquidation", symbol=symbol), fill))  # 市价全平 | Flatten at market
                 if self.short_qty > 0:  # 空头强平 | Liquidate the short
                     fill = open_price if stop_fill_at_market else gap_fill_price(open_price, liq_price, False)  # 市价口径或跳空强平价 | Market or gap-adjusted price
-                    orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=liq_price, reason="liquidation"), fill))  # 市价全平 | Flatten at market
+                    orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=liq_price, reason="liquidation", symbol=symbol), fill))  # 市价全平 | Flatten at market
                 return orders  # 强平后不再评估其他规则 | Stop evaluating after liquidation
 
         # 1) 最大回撤熔断：净值从峰值回撤超阈值 → 立即全平并禁止后续开仓
@@ -724,9 +729,9 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             if drawdown >= self.risk.max_drawdown:  # 达到熔断阈值 | Breaker threshold reached
                 self.halted = True  # 置熔断标志 | Set the halted flag
                 if self.long_qty > 0:  # 有多头则平多 | Close the long if any
-                    orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=open_price, reason="max_drawdown"), open_price))  # 市价平多 | Flatten the long at market
+                    orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=open_price, reason="max_drawdown", symbol=symbol), open_price))  # 市价平多 | Flatten the long at market
                 if self.short_qty > 0:  # 有空头则平空 | Cover the short if any
-                    orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=open_price, reason="max_drawdown"), open_price))  # 市价平空 | Flatten the short at market
+                    orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=open_price, reason="max_drawdown", symbol=symbol), open_price))  # 市价平空 | Flatten the short at market
                 return orders  # 熔断后不再做其他风控 | Stop evaluating other rules after halting
 
         # 2) 多头止损 / 移动止损
@@ -735,7 +740,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             stop = long_stop_price(self.long_cost, self.long_peak, self.risk)  # 计算多头止损价 | Compute the long stop
             if stop > 0 and low_px <= stop:  # 最低价触及止损 | The low touched the stop
                 fill = open_price if stop_fill_at_market else gap_fill_price(open_price, stop, True)  # 市价口径或跳空止损价 | Market or gap-adjusted stop price
-                orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=stop, reason="stop_loss"), fill))  # 止损平多 | Stop out the long
+                orders.append((OrderRequest(side=OrderSide.SELL.value, qty=self.long_qty, signal_price=stop, reason="stop_loss", symbol=symbol), fill))  # 止损平多 | Stop out the long
 
         # 3) 空头止损 / 移动止损
         # 3) Short fixed and trailing stop.
@@ -743,7 +748,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             stop = short_stop_price(self.short_proceeds, self.short_trough, self.risk)  # 计算空头止损价 | Compute the short stop
             if stop > 0 and high_px >= stop:  # 最高价触及止损 | The high touched the stop
                 fill = open_price if stop_fill_at_market else gap_fill_price(open_price, stop, False)  # 市价口径或跳空止损价 | Market or gap-adjusted stop price
-                orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=stop, reason="stop_loss"), fill))  # 止损平空 | Stop out the short
+                orders.append((OrderRequest(side=OrderSide.BUYCOVER.value, qty=self.short_qty, signal_price=stop, reason="stop_loss", symbol=symbol), fill))  # 止损平空 | Stop out the short
 
         return orders  # 返回风控订单列表 | Return the risk order list
 

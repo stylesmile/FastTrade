@@ -24,18 +24,42 @@ _SENSITIVE_KEYS: set[str] = {
     "refresh_token",
     "api_key",
     "apikey",
+    "api_secret",
+    "apisecret",
     "secret",
     "client_secret",
     "secret_key",
+    "private_key",
+    "passphrase",
     "authorization",
 }
+# 键名子串命中即脱敏：覆盖 api_secret / secretKey / accessToken 等变体，
+# 避免因精确匹配漏掉组合词（历史上 api_secret 明文入库即由此导致）。
+_SENSITIVE_KEY_FRAGMENTS: tuple[str, ...] = (
+    "secret",
+    "password",
+    "passwd",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "passphrase",
+    "credential",
+    "authorization",
+)
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    """判断键名是否敏感：精确集合命中或包含敏感子串。"""
+    name = str(key).lower()
+    return name in _SENSITIVE_KEYS or any(fragment in name for fragment in _SENSITIVE_KEY_FRAGMENTS)
 _REDACTED = "******"
 
 
 def _redact_sensitive(obj: Any) -> Any:
-    """递归脱敏 dict/list 中的敏感字段（键名匹配不区分大小写）。"""
+    """递归脱敏 dict/list 中的敏感字段（键名精确或子串命中均脱敏）。"""
     if isinstance(obj, dict):
-        return {k: (_REDACTED if str(k).lower() in _SENSITIVE_KEYS else _redact_sensitive(v)) for k, v in obj.items()}
+        return {k: (_REDACTED if _is_sensitive_key(k) else _redact_sensitive(v)) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_redact_sensitive(item) for item in obj]
     return obj

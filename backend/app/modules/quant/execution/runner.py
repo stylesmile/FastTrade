@@ -226,6 +226,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     fill_basis_hint: str = "",  # 行情流给出的成交价口径（next_open/mid_fallback）| Basis reported by the stream
     spread_ratio: float = 0.0,  # 半价差比例；mid_fallback 时买加卖减以吃掉点差 | Half-spread applied to mid-based fills
     min_notional: float = 0.0,  # 交易所最小名义额（计价币），0 表示不约束 | Venue minimum notional, 0 disables
+    entries_blocked: bool = False,  # 是否禁止开仓（对账失败等 fail-closed 场景）| Block entries (fail-closed)
 ) -> TickResult:  # 返回本次 tick 的结果 | Return this tick's result
     """执行一次策略 tick | Execute one strategy tick.
 
@@ -335,7 +336,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     # Stops fill at the market price seen on detection: paper/live can only send a market order after
     # the close, so booking min(open, stop) would keep the ledger below the exchange balance and
     # force reconciliation to paper over the gap.
-    for risk_order, risk_price in ledger.risk_orders(price, low=risk_bar.low, high=risk_bar.high, stop_fill_at_market=True):  # 遍历强平订单 | Iterate forced exits
+    for risk_order, risk_price in ledger.risk_orders(price, low=risk_bar.low, high=risk_bar.high, stop_fill_at_market=True, symbol=resolved_symbol):  # 遍历强平订单（必须带 symbol，否则实盘下单被拒）| Iterate forced exits, symbol is mandatory for real orders
         try:  # 单笔风控失败不应中断整个 tick | One failed risk exit must not abort the tick
             # 风控单必须与策略单共用同一套成交价口径：中间价兜底时买入抬到卖一、卖出压到买一。
             # 否则止损会被记成"按中间价卖出"，账本系统性偏乐观，且与同一 tick 的普通订单互相矛盾。
@@ -451,6 +452,10 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     )
     api.symbol = resolved_symbol  # 将规范化交易对写入接口 | Write normalized symbol to API
     api.set_live_price(price)  # 注入成交价供下单与净值使用 | Inject the fill price for ordering and equity
+    # 对账失败等 fail-closed 场景：只禁止"开仓/加仓"，平仓与止损必须继续放行，
+    # 否则敞口会在无法确认账户状态时继续暴露。
+    # Fail-closed (e.g. failed reconciliation): block only entries, never exits.
+    api.entries_blocked = entries_blocked  # 标记禁止开仓 | Mark entries as blocked
 
     # 5) 调用策略（与回测相同的两种模式）
     # 5) Call the strategy (same two modes as backtest)
@@ -618,13 +623,13 @@ class PaperExecutor:  # 模拟盘执行器 | Paper trading executor
         capped = _replace_qty(order, qty)  # 构造裁剪后的订单请求 | Build the capped order request
         return self.ledger.execute(capped, price, timestamp=datetime.now(UTC).isoformat())  # 委托账本按当前时间撮合 | Delegate to ledger with current timestamp
 
-    def snapshot(self) -> dict[str, Any]:  # 返回账本快照 | Return ledger snapshot
+    def snapshot(self, *, price: float = 0.0) -> dict[str, Any]:  # 返回账本快照（price>0 时含净值）| Ledger snapshot (equity when price>0)
         """返回账本快照 | Return the ledger snapshot.
 
         返回 | Returns:
         - dict[str, Any]: 账本快照字典 | Ledger snapshot dict.
         """
-        return self.ledger.snapshot()  # 委托账本导出快照 | Delegate to ledger snapshot
+        return self.ledger.snapshot(price=price)  # 委托账本导出快照（传价才能算出净值）| Delegate to ledger snapshot with price for equity
 
 
 class LiveExecutor:  # 实盘执行器 | Live trading executor
@@ -693,6 +698,12 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
 
         if not self.dry_run and self._client is not None:  # 真实模式且客户端就绪时走真实下单 | Go real when not dry-run and client ready
             symbol = order.symbol.replace("/", "").upper()  # 规范化交易对 | Normalize symbol
+            # 空交易对说明上游漏传（历史上风控单曾漏带 symbol），实盘必须 fail-closed，
+            # 否则会以空 symbol 调交易所接口，异常又被上层吞成 warning，导致止损静默失效。
+            # An empty symbol means the caller dropped it (risk exits used to). Real orders must
+            # fail closed, otherwise the venue rejects it and the stop silently never fires.
+            if not symbol:  # 交易对缺失 | Symbol missing
+                raise CustomException(msg="实盘下单缺少交易对（symbol 为空），已拒绝下单")  # 明确拒绝 | Refuse explicitly
             capped_qty = _cap_by_depth(order, depth)  # 先按盘口深度裁剪，避免市价单扫穿挂单 | Cap by depth so a market order cannot sweep the book
             if capped_qty is None:  # 深度为 0 表示当前不可成交 | Zero depth means nothing is fillable now
                 raise CustomException(msg="盘口深度不足，已跳过下单")  # 抛出深度不足异常 | Raise a depth error
@@ -713,7 +724,15 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             if fee_override is None and result.get("orderId") is not None:  # 下单响应缺手续费时用成交流水补齐 | Fill in from the trade list when the response lacks fees
                 fee_override = await self._fee_from_trades(symbol, result.get("orderId"), quote_asset)  # 查询成交明细手续费 | Query commission from the trade list
             executed_price = summary["price"] or price  # 真实成交均价，缺失回落参考价 | True average price, falling back to the reference
-            executed_qty = summary["qty"] or qty  # 真实成交量，缺失回落请求量 | True quantity, falling back to the request
+            # 成交量不可信时拒绝记账：executedQty 为 0/缺失意味着交易所未确认成交，
+            # 此时回退请求量会记入一笔不存在的仓位（幽灵仓位）。宁可报错让人工对账。
+            # Refuse booking when the executed quantity is untrustworthy: falling back to the
+            # requested quantity would book a phantom position. Surface an error for reconciliation.
+            if not summary.get("qty_known", True):  # 成交量未知 | Executed quantity unknown
+                raise CustomException(
+                    msg=f"订单成交量未确认（orderId={result.get('orderId')}），已拒绝记账，请人工对账"
+                )  # 拒绝记账 | Refuse booking
+            executed_qty = summary["qty"]  # 真实成交量（已确认 > 0）| True quantity (confirmed positive)
             real_order = OrderRequest(  # 用实际成交结果构造真实订单请求 | Build real order request from the execution result
                 side=order.side,  # 填充方向 | Fill side
                 qty=executed_qty,  # 填充实际成交量 | Fill executed qty
@@ -820,7 +839,9 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             balances = self._client.balances()  # 查询真实余额 | Fetch real balances
         except CustomException as exc:  # 网络或鉴权失败 | Network or auth failure
             logger.warning(f"实盘对账失败({resolved})：{exc}")  # 记录告警 | Log a warning
-            return {}  # 返回空摘要 | Return an empty summary
+            # 失败必须显式标记：上层据此 fail-closed（禁止按虚拟资金下真实单，审计 M1）。
+            # Mark the failure explicitly so the caller can fail closed (audit M1).
+            return {"ok": False, "error": str(exc)}  # 返回失败摘要 | Return a failure summary
         base_asset = str(info.get("base_asset") or "")  # 基础资产名 | Base asset name
         quote_asset = str(info.get("quote_asset") or "")  # 计价资产名 | Quote asset name
 
@@ -878,13 +899,13 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             logger.info(f"实盘对账({resolved})：{summary}")  # 记录摘要 | Log the summary
         return summary  # 返回摘要 | Return the summary
 
-    def snapshot(self) -> dict[str, Any]:  # 返回账本快照 | Return ledger snapshot
+    def snapshot(self, *, price: float = 0.0) -> dict[str, Any]:  # 返回账本快照（price>0 时含净值）| Ledger snapshot (equity when price>0)
         """返回账本快照 | Return the ledger snapshot.
 
         返回 | Returns:
         - dict[str, Any]: 账本快照字典 | Ledger snapshot dict.
         """
-        return self.ledger.snapshot()  # 委托账本导出快照 | Delegate to ledger snapshot
+        return self.ledger.snapshot(price=price)  # 委托账本导出快照（传价才能算出净值）| Delegate to ledger snapshot with price for equity
 
 
 def _cap_by_depth(order: OrderRequest, depth: tuple[float, float] | None) -> float | None:  # 按盘口深度裁剪成交量 | Cap the fill quantity by book depth

@@ -244,6 +244,9 @@ class TradeAPI:
         self.initial_cash = initial_cash  # 保存初始资金（用于绩效计算）| Store initial capital for performance calc
         self.allow_short = allow_short  # 是否允许做空标志 | Shorting-allowed flag
         self.allow_add = allow_add  # 是否允许加仓标志 | Pyramiding flag
+        # 是否禁止开仓（对账失败等 fail-closed 场景）；默认 False，平仓不受影响。
+        # Whether entries are blocked (fail-closed, e.g. a failed reconciliation); exits are unaffected.
+        self.entries_blocked = False  # 禁止开仓标志 | Entries-blocked flag
         # 统一账本：现金/持仓/成本/盈亏/风控/杠杆状态全部由它维护
         # Shared ledger owning cash, positions, cost, PnL, risk state and leverage.
         self.ledger = AccountLedger(initial_cash, fee_rate=fee_rate, slippage=slippage, risk=risk, leverage=leverage)  # 构造统一账本 | Build the shared ledger
@@ -605,6 +608,9 @@ class TradeAPI:
         if self.ledger.halted:  # 熔断后禁止开新仓 | No new entries after a drawdown halt
             self.log("已触发最大回撤熔断，忽略开仓信号")  # 记录熔断拦截 | Log the halt rejection
             return False  # 拒绝开仓 | Reject the entry
+        if self.entries_blocked:  # 对账失败等 fail-closed 场景：只禁开仓，平仓照常 | Entries blocked (fail-closed)
+            self.log("本轮禁止开仓（账户状态未确认，如对账失败），仅允许平仓")  # 记录拦截原因 | Log the reason
+            return False  # 拒绝开仓 | Reject the entry
         if not can_add_position(self._available_qty("buy", self.long_qty), self._pending_qty("buy"), self.allow_add):  # 开仓门控（扣减待平仓量）| Entry gate net of pending closes
             self.log("已有多头持仓或挂单，忽略重复开仓信号")  # 记录重复开仓拦截 | Log the duplicate-entry rejection
             return False  # 拒绝重复开仓 | Reject the duplicate entry
@@ -694,6 +700,9 @@ class TradeAPI:
             return False  # 比例非法，拒绝 | Reject invalid ratio
         if self.ledger.halted:  # 熔断后禁止开新仓 | No new entries after a drawdown halt
             self.log("已触发最大回撤熔断，忽略开空信号")  # 记录熔断拦截 | Log the halt rejection
+            return False  # 拒绝开仓 | Reject the entry
+        if self.entries_blocked:  # 对账失败等 fail-closed 场景：只禁开仓 | Entries blocked (fail-closed)
+            self.log("本轮禁止开仓（账户状态未确认，如对账失败），仅允许平仓")  # 记录拦截原因 | Log the reason
             return False  # 拒绝开仓 | Reject the entry
         if not can_add_position(self._available_qty("sellshort", self.short_qty), self._pending_qty("sellshort"), self.allow_add):  # 开仓门控（扣减待平仓量）| Entry gate net of pending closes
             self.log("已有空头持仓或挂单，忽略重复开空信号")  # 记录重复开空拦截 | Log the duplicate-short rejection
@@ -915,7 +924,11 @@ class TradeAPI:
         Returns:
             list[tuple[OrderRequest, float]]: (订单, 成交价) 列表 | (order, fill price) pairs.
         """
-        return self.ledger.risk_orders(open_price, low=low, high=high)  # 委托账本评估 | Delegate evaluation to the ledger
+        # 回测路径的 TradeAPI 没有 symbol 属性（不需要真实下单），用 getattr 兜底为空串；
+        # 实盘路径由 runner 直接调用 ledger.risk_orders 并显式传入规范化交易对。
+        # Backtest TradeAPI has no symbol attribute; fall back to "" there. The live path calls
+        # ledger.risk_orders directly from the runner with the normalized symbol.
+        return self.ledger.risk_orders(open_price, low=low, high=high, symbol=getattr(self, "symbol", ""))  # 委托账本评估 | Delegate evaluation to the ledger
 
     def record_equity(self, index: int) -> None:  # 记录净值点 | Record an equity point
         """记录当前净值点。| Record the current equity point.

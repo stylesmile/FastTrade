@@ -286,6 +286,17 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
             # 不记录密钥；仅记录状态码与简短原因，便于排查
             # Do not log secrets; only status/short reason for troubleshooting.
             logger.error(f"❌ 币安下单失败：{exc}")  # 记录脱敏错误日志 | Log redacted error
+            # 关键兜底：请求超时/断连时交易所可能已经受理该订单。若带幂等单号，
+            # 必须先按 clientOrderId 回查，确认是否真实成交，避免"账本不记、交易所已成交"的静默漂移。
+            # The venue may have accepted the order even though the HTTP call failed. When an
+            # idempotent client order id exists, query it first so a real fill is never silently lost.
+            if client_order_id:  # 有幂等单号才能安全回查 | Only query when an idempotent id exists
+                try:
+                    recovered = self.get_order(symbol, client_order_id=client_order_id)  # 按幂等单号回查 | Query by client order id
+                    logger.warning(f"下单异常但订单已存在，按回查结果继续（{symbol} {client_order_id}）")  # 记录已找回 | Log the recovery
+                    return recovered  # 返回回查到的真实订单 | Return the recovered order
+                except CustomException:  # 回查也失败/订单确实不存在 | Query failed or order truly absent
+                    logger.error(f"下单异常且回查失败（{symbol} {client_order_id}），需人工对账")  # 记录需对账 | Log the need for reconciliation
             raise CustomException(msg=f"币安下单失败：{exc}") from exc  # 包装为自定义异常并上抛 | Wrap and re-raise as CustomException
         return result  # 返回币安订单结果字典 | Return the Binance order result dict
 
@@ -478,8 +489,18 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
                 result = self.get_order(symbol, order_id=order_id, client_order_id=client_order_id or None)  # 再次回查 | Query again
             except CustomException as exc:  # 仍失败则返回已有结果，由上层按 0 成交处理 | Return what we have otherwise
                 logger.error(f"订单撤单后回查失败({symbol} {order_id})：{exc}")  # 记录错误 | Log the error
-        if str(result.get("status") or "").upper() in {"CANCELED", "EXPIRED", "REJECTED"} and float(result.get("executedQty") or 0.0) <= 0:  # 完全未成交 | Nothing filled at all
+        final_status = str(result.get("status") or "").upper()  # 最终状态 | Final status
+        if final_status in {"CANCELED", "EXPIRED", "REJECTED"} and float(result.get("executedQty") or 0.0) <= 0:  # 完全未成交 | Nothing filled at all
             raise CustomException(msg=f"订单未成交（status={result.get('status')}），已撤销")  # 抛异常让上层放弃记账 | Raise so the caller books nothing
+        # 关键安全闸门：状态未知（NEW/PARTIALLY_FILLED 之外的异常态、空状态、回查失败保留的旧值）
+        # 一律不得当作"已成交"返回。否则上层 order_fill_summary 会把 executedQty=0 回退成请求量，
+        # 记下一笔交易所并不存在的仓位（幽灵仓位），且不抛异常、只表现为账本与余额漂移。
+        # Fail closed on an unknown terminal state: returning it would let the caller fall back to
+        # the requested quantity and book a position the venue never filled.
+        if final_status not in ORDER_FINAL_STATUS:  # 未取得可信终态 | No trustworthy terminal state
+            raise CustomException(
+                msg=f"订单状态未知（status={final_status or 'UNKNOWN'}，orderId={order_id}），已拒绝记账，请人工对账"
+            )  # 拒绝记账并提示人工核对 | Refuse booking and ask for manual reconciliation
         return result  # 返回最终结果 | Return the final result
 
     # ------------------------------------------------------------------
@@ -743,8 +764,12 @@ def order_fill_summary(  # 汇总订单真实成交信息 | Summarize the real f
         qty = float(result.get("executedQty") or 0.0)  # 真实成交量 | True executed quantity
     except (TypeError, ValueError):  # 转换失败按 0 处理 | Treat unconvertible values as 0
         qty = 0.0  # 无成交量 | No quantity
-    if qty <= 0:  # 成交量缺失时回退请求量 | Fall back to the requested quantity
-        qty = max(0.0, float(fallback_qty))  # 回退值非负 | Keep the fallback non-negative
+    # 成交量缺失时**不再**回退请求量：executedQty 为 0/缺失意味着"交易所未确认成交"，
+    # 回退成请求量会凭空记入一笔不存在的仓位（幽灵仓位）。这里保留 0 并置 qty_known=False，
+    # 由调用方决定拒绝记账或转入人工对账。
+    # Do NOT fall back to the requested quantity when executedQty is missing: a zero/absent value
+    # means "the venue did not confirm a fill", and the fallback books a phantom position.
+    qty_known = qty > 0  # 成交量是否可信 | Whether the executed quantity is trustworthy
     try:  # 成交额同样可能缺失 | The quote quantity may also be missing
         quote_qty = float(result.get("cummulativeQuoteQty") or 0.0)  # 累计成交额 | Cumulative quote quantity
     except (TypeError, ValueError):  # 转换失败按 0 处理 | Treat unconvertible values as 0
@@ -778,7 +803,8 @@ def order_fill_summary(  # 汇总订单真实成交信息 | Summarize the real f
         price = max(0.0, float(fallback_price))  # 回退值非负 | Keep the fallback non-negative
     fee_known = bool(fills) and (not quote_asset or not fee_assets or fee_assets <= {quote_asset})  # 手续费是否完整且以计价币计 | Whether the fee is complete and quote-denominated
     return {  # 返回汇总结果 | Return the summary
-        "qty": qty,  # 真实成交量 | True quantity
+        "qty": qty,  # 真实成交量（可能为 0，见 qty_known）| True quantity (may be 0, see qty_known)
+        "qty_known": qty_known,  # 成交量是否可信（False 时调用方必须拒绝记账）| Whether qty is trustworthy
         "price": price,  # 成交均价 | Average price
         "fee": total_fee,  # 计价币手续费 | Fee in the quote currency
         "fee_known": fee_known,  # 手续费是否可信 | Whether the fee is trustworthy

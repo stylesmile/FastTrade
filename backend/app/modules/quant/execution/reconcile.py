@@ -181,6 +181,7 @@ def reconcile_summary(  # 汇总对账结果 | Summarize a reconciliation run
     """
     changes = dict(adjustments or {})  # 复制修正项 | Copy the adjustments
     return {  # 构造摘要 | Build the summary
+        "ok": True,  # 对账成功（失败路径由调用方返回 ok=False）| Reconciliation succeeded
         "changed": bool(changes) or bool(cancelled),  # 是否有任何变化 | Whether anything changed
         "adjustments": changes,  # 账本修正 | Ledger adjustments
         "replay": dict(replayed or {}),  # 成交复算 | Trade replay
