@@ -461,7 +461,21 @@ async def update_live_strategy(
         Fetch -> extract changed fields -> handle secrets -> apply rest -> commit.
     """
     obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
-    updates = params.model_dump(exclude_unset=True, exclude_none=True)  # 仅取显式设置且非 None 的字段 | Keep only explicitly set, non-None fields
+    updates = params.model_dump(exclude_unset=True, exclude_none=True, exclude={"confirm_real_trading"})  # 仅取显式设置且非 None 的字段（排除确认标记）| Keep explicit non-None fields, excluding the confirm flag
+    # 危险字段变更要求实例处于停止状态（审计 M21）：
+    # 运行中把 dry_run 改成 False，下一根 bar 就会真实下单；运行中换密钥同理。
+    # 强制先停止，让操作者明确知道"这是一次交易行为变更"。
+    # Dangerous field changes require a stopped instance (audit M21): flipping dry_run to False
+    # while running makes the next bar trade for real. Requiring a stop makes the change explicit.
+    dangerous = {key for key in ("dry_run", "api_key", "api_secret") if key in updates}  # 危险字段 | Dangerous fields
+    if dangerous and obj.status == 1:  # 运行中修改危险字段 | Changing dangerous fields while running
+        raise CustomException(
+            msg=f"实例正在运行，修改 {', '.join(sorted(dangerous))} 前请先停止实例"
+        )  # 拒绝 | Reject
+    # 切换到真实交易（dry_run False）需要二次确认语义（审计 M21）：调用方必须显式传 confirm_real_trading。
+    if updates.get("dry_run") is False and obj.mode == "live" and bool(obj.dry_run):  # 从模拟切到真实 | Switching from dry-run to real
+        if not getattr(params, "confirm_real_trading", False):  # 未确认 | Not confirmed
+            raise CustomException(msg="切换为真实交易需要显式确认（confirm_real_trading=true）")  # 拒绝 | Reject
     # 单独处理密钥字段：明文非空则加密覆盖，空字符串表示清空
     # Handle secret fields separately: encrypt non-empty plaintext, empty string clears it.
     for key in ("api_key", "api_secret"):  # 遍历两个密钥字段 | Iterate over the two secret fields

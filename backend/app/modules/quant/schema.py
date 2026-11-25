@@ -277,6 +277,7 @@ class QuantLiveStrategyUpdateSchema(BaseModel):
     api_key: str | None = Field(default=None, description="币安 API Key；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
     api_secret: str | None = Field(default=None, description="币安 API Secret；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
+    confirm_real_trading: bool = Field(default=False, description="确认切换为真实交易（dry_run=False 时必填 true）")  # 真实交易确认 | Real-trading confirmation
 
 
 class QuantLiveStrategyOutSchema(BaseModel):
