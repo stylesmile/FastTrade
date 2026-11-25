@@ -274,8 +274,8 @@ class QuantLiveStrategyUpdateSchema(BaseModel):
     slippage: float | None = Field(default=None, ge=0, le=0.1, description="滑点比例")  # 滑点比例 | Slippage ratio
     dry_run: bool | None = Field(default=None, description="实盘是否模拟运行")  # 是否模拟运行 | Simulated run flag
     allow_short: bool | None = Field(default=None, description="是否允许做空")  # 是否允许做空 | Whether shorting is allowed
-    api_key: str | None = Field(default=None, description="币安 API Key，留空表示不修改")  # API Key，留空不改 | API key, empty means no change
-    api_secret: str | None = Field(default=None, description="币安 API Secret，留空表示不修改")  # API Secret，留空不改 | API secret, empty means no change
+    api_key: str | None = Field(default=None, description="币安 API Key；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
+    api_secret: str | None = Field(default=None, description="币安 API Secret；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
 
 

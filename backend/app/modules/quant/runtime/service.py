@@ -386,6 +386,22 @@ async def create_live_strategy(
     from ..strategy.loader import load_strategy  # 导入策略加载器用于提前校验 | Import strategy loader for pre-validation
 
     load_strategy(params.strategy_name)  # 提前校验策略存在，避免建出无法运行的实例 | Pre-validate to avoid an unrunnable instance
+    # 名称唯一性校验（审计 F18）：同名实例会让"启动/删除"极易误操作。
+    # 按 (当前用户, 模式, 名称) 判重；重名时直接拒绝而不是静默创建。
+    # Name uniqueness (audit F18): duplicate names make start/delete error-prone. Duplicates are
+    # rejected per (current user, mode, name) instead of silently created.
+    user_id = getattr(getattr(auth, "user", None), "id", None)  # 当前用户 ID | Current user id
+    if user_id is not None:  # 有用户上下文才判重 | Only check when a user context exists
+        duplicated = await db.execute(
+            select(QuantLiveStrategyModel.id).where(
+                QuantLiveStrategyModel.created_id == user_id,
+                QuantLiveStrategyModel.mode == params.mode,
+                QuantLiveStrategyModel.name == params.name,
+                QuantLiveStrategyModel.is_deleted.is_(False),
+            )
+        )
+        if duplicated.scalar_one_or_none() is not None:  # 已存在同名 | Name already taken
+            raise CustomException(msg=f"已存在同名{params.mode}实例「{params.name}」，请换一个名称")  # 拒绝 | Reject
 
     symbol = params.symbol.replace("/", "").replace("_", "").upper()  # 规范化交易对：去分隔符并转大写 | Normalize symbol: strip separators, uppercase
     # 杠杆：1 表示现货全额，>1 表示合约保证金交易；账本按此倍数决定保证金占用与强平判定
