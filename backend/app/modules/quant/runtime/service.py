@@ -55,6 +55,7 @@ ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger re
 
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
 from ..execution.exchange import symbol_rules  # 导入交易对规则查询（最小名义额）| Import the venue-rules lookup
+from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
 from ..execution.runner import LiveExecutor, PaperExecutor, TickResult, run_tick  # 导入执行器与 tick 驱动 | Import executors and the tick driver
 from ..execution.stream import market_stream  # 导入行情推送单例（替代轮询）| Import the market-stream singleton that replaces polling
@@ -557,6 +558,35 @@ async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = N
     return {"strategy_id": strategy_id, "closed": len(fills), "fills": fills, "errors": errors}  # 返回结果 | Return the result
 
 
+async def _sum_sibling_positions(db: AsyncSession, obj: QuantLiveStrategyModel) -> float:
+    """汇总同一账户下其它运行中实例的持仓数量（审计 S5）。
+
+    参数 | Parameters:
+        db: 数据库会话 | DB session.
+        obj: 当前实例 | Current instance.
+
+    返回 | Returns:
+        float: 其它实例持仓之和（无则 0）| Sum of sibling positions, 0 when none.
+    """
+    try:  # 查询失败不应中断交易 | A failed query must not stop trading
+        rows = await db.execute(
+            select(QuantLiveStrategyModel).where(
+                QuantLiveStrategyModel.mode == obj.mode,
+                QuantLiveStrategyModel.symbol == obj.symbol,
+                QuantLiveStrategyModel.status == 1,
+                QuantLiveStrategyModel.is_deleted.is_(False),
+                QuantLiveStrategyModel.id != obj.id,
+            )
+        )
+        total = 0.0
+        for sibling in rows.scalars().all():
+            account = dict(sibling.account or {})
+            total += abs(float(account.get("long_qty") or 0.0)) + abs(float(account.get("short_qty") or 0.0))
+        return total
+    except Exception:  # noqa: BLE001 - 归属校验失败降级为不拦截 | Degrade to no guard on failure
+        return 0.0
+
+
 async def reset_risk_state(strategy_id: int, *, db: AsyncSession) -> dict[str, Any]:
     """解除实例的回撤熔断/强平标志（审计 M7）。
 
@@ -852,6 +882,36 @@ async def _run_strategy_tick_impl(
             entries_blocked = True  # 禁止本轮开仓 | Block entries for this tick
             logger.error(f"实盘对账失败({obj.symbol})，本轮禁止开仓：{summary.get('error')}")  # 记录原因 | Log the reason
             obj.last_error = f"实盘对账失败，本轮禁止开仓：{summary.get('error')}"  # 落库供页面查看 | Persist for the UI
+        # 持仓归属守卫（审计 S5）：多个实例共用同一交易所账户时，账户仓位应等于
+        # "各实例分配之和 + 用户手工仓位"。若存在无法归属的差额，继续开仓会让实例互相踩踏
+        # （A 的止损平掉 B 的仓）。这里按同账户(symbol)汇总其它实例的持仓做校验。
+        # Position ownership guard (audit S5): with several instances sharing one venue account,
+        # the account position should equal the sum of allocations. An unattributable remainder
+        # means instances are stepping on each other, so entries are blocked.
+        try:
+            account_qty = float((obj.account or {}).get("long_qty") or 0.0)  # 本实例持仓（对账后=账户真实）| This instance's reconciled position
+            siblings = await _sum_sibling_positions(db, obj)  # 同账户其它实例分配之和 | Allocations of sibling instances
+            evaluation = evaluate_ownership(
+                OwnershipSnapshot(
+                    account_qty=account_qty,
+                    allocated_qty=account_qty,  # 本实例自身已计入 account_qty | This instance is already in account_qty
+                    protected_qty=0.0,
+                )
+            )  # 仅当 siblings>0 才有意义 | Only meaningful when siblings exist
+            if siblings > 1e-12 and account_qty > 1e-12:  # 存在同账户其它实例 | Siblings share the account
+                # 账户真实仓位已被本实例对账覆盖，无法直接区分归属；用"本实例 + 其它实例"的
+                # 名义合计与账户仓位比较，超出容差说明存在无法归属的仓位。
+                # The reconciled balance cannot be split per instance, so compare the aggregate
+                # notional against the account position; a gap beyond tolerance is unattributable.
+                evaluation = evaluate_ownership(
+                    OwnershipSnapshot(account_qty=account_qty, allocated_qty=siblings, tolerance=1e-8)
+                )
+            if not is_entry_allowed(evaluation):  # 归属不明 | Ownership unclear
+                entries_blocked = True  # 禁止开仓，平仓照常 | Block entries, allow exits
+                logger.warning(f"持仓归属守卫拦截开仓({obj.symbol})：{evaluation.reason}")  # 记录拦截 | Log the block
+                obj.last_error = f"持仓归属不明，本轮禁止开仓：{evaluation.reason}"  # 落库供页面查看 | Persist for the UI
+        except Exception as exc:  # noqa: BLE001 - 守卫失败不应中断交易，但需记录 | Guard failure must not stop trading
+            logger.warning(f"持仓归属校验失败({obj.symbol})：{exc}")  # 记录告警 | Log a warning
     allow_short = bool(obj.allow_short) if obj.mode == RunMode.PAPER.value else bool(obj.allow_short and obj.dry_run)  # 计算是否允许做空：实盘仅 dry_run 时允许 | Decide if shorting is allowed
     # 交易对规则（最小名义额等）来自币安 exchangeInfo，带进程缓存与 TTL：命中时是纯内存读，
     # 不会阻塞事件循环；查询失败退化为"无约束"，不因规则接口抖动而中断交易。
