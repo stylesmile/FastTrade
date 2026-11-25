@@ -246,6 +246,12 @@ class QuantLiveStrategyCreateSchema(QuantIntervalValidatorMixin):
     api_key: str | None = Field(default=None, description="币安 API Key（仅实盘真实下单需要，加密存储）")  # API Key（加密存储）| Encrypted API key
     api_secret: str | None = Field(default=None, description="币安 API Secret（仅实盘真实下单需要，加密存储）")  # API Secret（加密存储）| Encrypted API secret
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
+    maintenance_margin_rate: float = Field(
+        default=0.005,
+        ge=0.0,
+        le=0.5,
+        description="维持保证金率，用于强平判定；默认 0.5%，可按交易所分档调整（审计 P5）",
+    )  # 维持保证金率 | Maintenance margin rate
 
     @field_validator("mode")  # 字段校验器：校验运行模式 | Field validator for run mode
     @classmethod  # 校验器是类方法 | Validators are class methods

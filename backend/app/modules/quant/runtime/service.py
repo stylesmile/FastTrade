@@ -420,7 +420,13 @@ async def create_live_strategy(
             pass  # 放行 | Allow
     # 杠杆：1 表示现货全额，>1 表示合约保证金交易；账本按此倍数决定保证金占用与强平判定
     # Leverage: 1 is fully funded spot, >1 is margin trading; the ledger uses it for margin and liquidation.
-    ledger = AccountLedger(params.initial_cash, fee_rate=params.fee_rate, slippage=params.slippage, leverage=params.leverage)  # 按初始资金/费率/滑点/杠杆建账户账本 | Build ledger from cash, fee, slippage and leverage
+    ledger = AccountLedger(
+        params.initial_cash,
+        fee_rate=params.fee_rate,
+        slippage=params.slippage,
+        leverage=params.leverage,
+        maintenance_margin_rate=float(getattr(params, "maintenance_margin_rate", 0.005) or 0.005),  # 维持保证金率（审计 P5）| Maintenance margin rate
+    )  # 按初始资金/费率/滑点/杠杆建账户账本 | Build ledger from cash, fee, slippage and leverage
     # 组装 ORM 对象：填充基础字段、账户快照、加密密钥与审计字段
     # Assemble the ORM object: base fields, account snapshot, encrypted secrets and audit fields.
     obj = QuantLiveStrategyModel(
