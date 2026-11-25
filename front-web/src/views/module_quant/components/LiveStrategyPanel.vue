@@ -254,7 +254,7 @@
           成交口径：{{ fillBasisText(current.last_result.fill_basis) }}
         </div>
       </div>
-      <div class="text-xs text-gray-500 mb-1">成交流水</div>
+      <div class="text-xs text-gray-500 mb-1">成交流水（最近 {{ trades.length }} 条）</div>
       <el-table :data="trades" border stripe size="small" max-height="300">
         <el-table-column prop="trade_time" label="时间" min-width="170" />
         <el-table-column prop="side" label="方向" width="100" />
