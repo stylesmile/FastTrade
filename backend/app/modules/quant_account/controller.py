@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步会话 | Import a
 from app.common.response import ResponseSchema, SuccessResponse  # 导入统一响应 | Import unified responses
 from app.core.base_schema import AuthSchema  # 导入鉴权上下文 | Import auth context
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限与会话依赖 | Import permission and session dependencies
+from app.core.exceptions import CustomException  # 导入业务异常（实盘持仓权限校验用）| Import CustomException for the live-position guard
 from app.core.router_class import OperationLogRoute  # 导入操作日志路由类 | Import operation-log route class
 
 from . import service  # 导入业务服务 | Import the service
@@ -162,6 +163,16 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
             key_id: Annotated[int | None, Query(description="指定密钥 ID；不传时按 env 自动挑选启用的币安密钥")] = None,
         ):
             """从交易所拉取真实余额与合约持仓（demo / 实盘）| Fetch real balances and futures positions."""
+            # 实盘持仓需要额外权限（审计 M20）：env 只是查询参数，若不额外校验，
+            # 只有"看模拟盘持仓"权限的用户传 env=live 就能读取实盘账户余额与持仓。
+            # Reading live positions requires an extra permission (audit M20): env is just a query
+            # parameter, so without this check a paper-only viewer could read the live account.
+            if env == "live":  # 实盘环境 | Live environment
+                user = getattr(auth, "user", None)  # 当前用户 | Current user
+                is_super = bool(getattr(user, "is_superuser", False))  # 是否超管 | Superuser?
+                perms = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 权限集合 | Permission set
+                if not is_super and f"{perm_prefix}:position:live" not in perms and "*:*:*" not in perms:  # 缺少实盘持仓权限 | Missing the live-position permission
+                    raise CustomException(msg=f"读取实盘持仓需要额外权限：{perm_prefix}:position:live")  # 拒绝 | Deny
             snapshot = await service.fetch_exchange_positions(db, market, env, key_id)  # 拉取快照 | Fetch the snapshot
             return SuccessResponse(data=snapshot, msg="查询成功")  # 返回统一响应 | Unified response
 
