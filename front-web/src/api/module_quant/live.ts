@@ -71,6 +71,14 @@ export const QuantLiveAPI = {
     });
   },
 
+  /** 一键平掉全部持仓（审计 F4） */
+  flatten(id: number) {
+    return request<ApiResponse<{ strategy_id: number; closed: number; fills: unknown[]; errors?: string[] }>>({
+      url: `${API_PATH}/flatten/${id}`,
+      method: "post",
+    });
+  },
+
   /** 查询成交流水 */
   trades(id: number, limit = 200) {
     return request<ApiResponse<QuantLiveTradeRecord[]>>({

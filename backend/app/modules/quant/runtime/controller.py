@@ -36,6 +36,7 @@ from ..schema import (  # 从 schema 导入实时策略相关请求/响应模型
 from .service import (  # 从 service 导入业务函数与单例调度器 | Import service functions and the singleton scheduler
     create_live_strategy,  # 创建实例服务 | Create instance service
     delete_live_strategy,  # 删除实例服务 | Delete instance service
+    flatten_positions,  # 一键平仓服务 | Flatten positions service
     get_live_strategy,  # 查询单个实例服务 | Get instance service
     list_live_strategies,  # 查询实例列表服务 | List instances service
     list_trade_records,  # 查询成交流水服务 | List trade records service
@@ -321,6 +322,35 @@ async def list_trade_records_controller(
     """
     items = await list_trade_records(db, strategy_id=strategy_id, limit=limit)  # 调用服务查询成交流水 | Call service to list trade records
     return SuccessResponse(data=[QuantTradeRecordOutSchema.model_validate(item) for item in items], msg="查询成功")  # 逐条校验为响应模型并包装 | Validate each into output schema and wrap
+
+
+@QuantLiveRouter.post(  # POST 一键平仓 | POST to flatten positions
+    "/flatten/{strategy_id}",  # 平仓路径（含实例 ID）| Flatten path with strategy id
+    summary="一键平掉实例的全部持仓",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[dict],  # 响应模型（字典）| Response model (dict)
+)
+async def flatten_positions_controller(
+    strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:update"]))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
+):
+    """一键平掉实例的全部持仓（审计 F4）。
+
+    目的 | Purpose:
+        实盘异常持仓时，无需停止实例再去交易所手动平仓；按最近一次 tick 价格
+        生成市价平仓单并走与止损相同的下单与记账路径。
+
+    参数 | Parameters:
+        strategy_id: 实例 ID | Instance ID.
+        auth: 认证用户（含更新权限）| Authenticated user with update permission.
+        db: 自动提交数据库会话 | Autocommit DB session.
+
+    返回 | Returns:
+        ResponseSchema[dict]: 含成交数量、明细与错误 | Fills, count and errors.
+    """
+    await _require_real_trading_permission(strategy_id, auth=auth, db=db)  # 真实实盘需额外权限 | Real live needs the extra permission
+    result = await flatten_positions(strategy_id, db=db, auth=auth)  # 调用一键平仓服务 | Call the flatten service
+    return SuccessResponse(data=result, msg="一键平仓完成")  # 包装成功响应 | Wrap the success response
 
 
 @QuantLiveRouter.post(  # POST 解除熔断/强平 | POST to reset halted/liquidated

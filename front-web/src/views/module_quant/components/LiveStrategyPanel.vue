@@ -171,6 +171,14 @@
             <el-button
               v-hasPerm="['module_quant:live:update']"
               link
+              type="danger"
+              @click="handleFlatten(row)"
+            >
+              一键平仓
+            </el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:update']"
+              link
               type="warning"
               @click="handleResetRisk(row)"
             >
@@ -415,6 +423,29 @@ const handleSelect = async (row: LiveRow) => {
 const loadTrades = async (id: number) => {
   const { data: res } = await QuantLiveAPI.trades(id);
   trades.value = res?.data ?? [];
+};
+
+/** 一键平仓（审计 F4）：立即市价平掉全部持仓，需强确认。 */
+const handleFlatten = async (row: LiveRow) => {
+  const realTrade = needsRealTradeConfirm(row);
+  try {
+    await ElMessageBox.confirm(
+      realTrade
+        ? `实例「${row.name}」已关闭 dry-run，将立即发出真实市价单平掉 ${row.symbol} 的全部持仓，确认执行？`
+        : `确定按当前价平掉实例「${row.name}」的全部持仓？`,
+      realTrade ? "真实平仓确认" : "一键平仓",
+      { type: "warning", confirmButtonText: "确认平仓", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  const { data: res } = await QuantLiveAPI.flatten(row.id);
+  const closed = res?.data?.closed ?? 0;
+  const errors = res?.data?.errors ?? [];
+  if (errors.length) ElMessage.warning(`已平 ${closed} 笔，${errors.length} 笔失败：${errors.join("; ")}`);
+  else ElMessage.success(`已平仓 ${closed} 笔`);
+  await fetchList();
+  if (current.value?.id === row.id) await handleSelect(row);
 };
 
 /** 解除回撤熔断/强平状态（审计 M7）：熔断后实例会永久拒绝开仓，需显式确认。 */

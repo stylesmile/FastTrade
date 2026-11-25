@@ -53,7 +53,7 @@ from app.utils.import_util import ImportUtil  # 导入模块发现工具 | Impor
 # English: Explicitly trigger model discovery so cross-module relationships resolve.
 ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger registration of all ORM models
 
-from ..execution.base import AccountLedger, RunMode  # 导入账本、订单请求与运行模式 | Import ledger, order request and run mode enums
+from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
 from ..execution.exchange import symbol_rules  # 导入交易对规则查询（最小名义额）| Import the venue-rules lookup
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
 from ..execution.runner import LiveExecutor, PaperExecutor, TickResult, run_tick  # 导入执行器与 tick 驱动 | Import executors and the tick driver
@@ -507,6 +507,54 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
     obj.is_deleted = True  # 标记逻辑删除 | Mark as soft-deleted
     await db.commit()  # 提交删除 | Commit the deletion
+
+
+async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = None) -> dict[str, Any]:
+    """一键平掉实例的全部持仓（审计 F4）。
+
+    目的 | Purpose:
+        实盘策略异常持仓时，运维此前只能停止实例再去交易所 App 手动平仓，风险窗口很长。
+        本函数按当前价生成市价平仓单并交给执行器，走与策略止损相同的下单与记账路径。
+
+    参数 | Parameters:
+        strategy_id: 实例 ID | Instance ID.
+        db: 数据库会话 | DB session.
+        auth: 认证用户（用于执行器构造与审计）| Authenticated user.
+
+    返回 | Returns:
+        dict[str, Any]: 含成交数量、成交明细与错误信息 | Fills, count and errors.
+
+    异常 | Raises:
+        CustomException: 实例不存在或无法取得价格 | Instance missing or no price available.
+    """
+    obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
+    ledger = AccountLedger.from_snapshot(obj.account, fee_rate=obj.fee_rate, slippage=obj.slippage)  # 从快照恢复账本 | Restore the ledger
+    if ledger.long_qty <= 1e-12 and ledger.short_qty <= 1e-12:  # 无持仓 | No position
+        return {"strategy_id": strategy_id, "closed": 0, "fills": [], "message": "当前无持仓"}  # 直接返回 | Return early
+    price = float((obj.last_result or {}).get("price") or 0.0)  # 最近一次 tick 价格 | Last tick price
+    if price <= 0:  # 无可用价格 | No usable price
+        raise CustomException(msg="缺少可用价格，无法一键平仓；请先运行一次实例获取最新价")  # 明确报错 | Raise explicitly
+    executor = _build_executor(obj, ledger)  # 构造执行器（与 tick 同一套）| Build the executor used by ticks
+    orders: list[Any] = []  # 待执行的平仓单 | Close orders to execute
+    if ledger.long_qty > 1e-12:  # 有多头则平多 | Close the long
+        orders.append(OrderRequest(side="sell", qty=ledger.long_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or "")))  # 市价平多 | Market close long
+    if ledger.short_qty > 1e-12:  # 有空头则平空 | Cover the short
+        orders.append(OrderRequest(side="buycover", qty=ledger.short_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or "")))  # 市价平空 | Market close short
+    fills: list[dict[str, Any]] = []  # 成交结果 | Fill results
+    errors: list[str] = []  # 失败原因 | Failure reasons
+    for order in orders:  # 逐单执行 | Execute one by one
+        try:
+            fill = await executor.execute(order, price, None)  # 市价成交 | Fill at market
+            if fill is not None:  # 成交则记录 | Record the fill
+                fills.append(fill_to_dict(fill))  # 转字典 | Convert to dict
+        except Exception as exc:  # noqa: BLE001 - 单笔失败不影响其余 | One failure must not block the rest
+            errors.append(f"{order.side}: {exc}")  # 收集失败原因 | Collect the reason
+            logger.error(f"一键平仓失败({strategy_id} {order.side})：{exc}")  # 记录错误 | Log the error
+    obj.account = ledger.snapshot(price=price)  # 写回账本 | Persist the ledger
+    obj.last_error = "; ".join(errors) if errors else None  # 记录失败原因供页面查看 | Persist failures for the UI
+    await db.commit()  # 提交 | Commit
+    logger.warning(f"一键平仓({strategy_id})：成交 {len(fills)} 笔，失败 {len(errors)} 笔")  # 记录审计日志 | Log for auditing
+    return {"strategy_id": strategy_id, "closed": len(fills), "fills": fills, "errors": errors}  # 返回结果 | Return the result
 
 
 async def reset_risk_state(strategy_id: int, *, db: AsyncSession) -> dict[str, Any]:
