@@ -918,7 +918,14 @@ async def _run_strategy_tick_impl(
     if obj.mode == RunMode.LIVE.value and not bool(obj.dry_run) and leverage > 1:  # 真实现货下单场景 | Real spot execution
         logger.warning(f"实盘现货不支持杠杆，实例 {obj.id} 已按 1 倍记账（配置为 {leverage} 倍）")  # 记录告警 | Log a warning
         leverage = 1.0  # 强制 1 倍 | Force 1x
-    ledger = AccountLedger.from_snapshot(obj.account, fee_rate=obj.fee_rate, slippage=obj.slippage, risk=risk, leverage=leverage)  # 从快照恢复账户账本（杠杆以实例配置为准）| Restore the ledger, using the instance's leverage
+    ledger = AccountLedger.from_snapshot(
+        obj.account,
+        fee_rate=obj.fee_rate,
+        slippage=obj.slippage,
+        risk=risk,
+        leverage=leverage,
+        fee_schedule=getattr(info.cls, "fee_schedule", None),  # 策略声明的分层费率表 | Layered fee schedule declared by the strategy
+    )  # 从快照恢复账户账本（杠杆以实例配置为准）| Restore the ledger, using the instance's leverage
     # 构造执行器可能因缺少密钥/解密失败而抛异常（审计 M18）。必须在落库范围内捕获，
     # 否则实例会"运行中但每根 bar 都失败"，而 last_error 恒为 None，用户看不到任何原因。
     # Building the executor can fail on missing/undecryptable credentials (audit M18). It must be

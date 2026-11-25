@@ -416,6 +416,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         *,  # 强制后续参数为关键字参数 | Force following params to be keyword-only
         risk: RiskSettings | None = None,  # 风控配置，None 表示关闭 | Risk settings, None disables risk
         leverage: float | None = None,  # 杠杆倍数；None 时读快照，仍缺失则按 1 倍 | Leverage; snapshot fallback, default 1x
+        fee_schedule: "FeeSchedule | None" = None,  # 分层费率表 | Layered fee schedule
     ) -> "AccountLedger":  # 返回恢复的账本实例 | Return restored ledger instance
         """从持久化快照恢复账本 | Restore a ledger from a persisted snapshot.
 
@@ -440,6 +441,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             risk=risk,  # 注入风控配置 | Inject risk settings
             leverage=normalize_leverage(leverage if leverage is not None else data.get("leverage")),  # 杠杆：参数优先，其次快照 | Leverage: argument first, then snapshot
             maintenance_margin_rate=float(data.get("maintenance_margin_rate") or DEFAULT_MAINTENANCE_MARGIN_RATE),  # 维持保证金率 | Maintenance margin rate
+            fee_schedule=fee_schedule,  # 分层费率表（可选）| Layered fee schedule (optional)
         )
         ledger.cash = float(data.get("cash", ledger.cash))  # 恢复当前现金，缺失保留现值 | Restore cash, keep default
         ledger.long_qty = float(data.get("long_qty", 0.0))  # 恢复多头持仓，缺失为 0 | Restore long qty, default 0
