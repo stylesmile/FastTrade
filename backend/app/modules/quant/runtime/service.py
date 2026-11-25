@@ -104,6 +104,14 @@ _TICK_LOCKS: dict[int, asyncio.Lock] = {}  # 实例 ID -> 互斥锁 | Instance i
 _RISK_TICK_WINDOW = 30.0  # 风控心跳最小间隔（秒）| Minimum seconds between risk heartbeats
 _SPOT_SHORT_WARNED: set[int] = set()  # 已告警"实盘现货禁空"的实例 ID | Instances already warned about spot shorting
 
+# 每实例上次对账的单调时刻（审计 M14）：每个 tick 都会新建 executor，
+# 若把节流状态放在 executor 实例上，`_last_sync` 每轮重置为 0，节流形同失效，
+# 每个 tick 都会发起 4 次签名 REST（账户/成交/挂单/exchangeInfo），极易触发 429。
+# Per-instance last reconciliation instant (audit M14): a fresh executor is built every tick, so
+# keeping the throttle state on the instance resets it to 0 each round and every tick fires four
+# signed REST calls, which quickly trips rate limits.
+_LAST_SYNC: dict[int, float] = {}
+
 
 def _tick_lock(strategy_id: int) -> asyncio.Lock:  # 取（或创建）实例锁 | Get (or create) the instance lock
     """取得指定实例的互斥锁，不存在时按需创建 | Return the lock for an instance, creating it on demand.
@@ -673,12 +681,16 @@ def _build_executor(
     api_secret = CryptoUtil.decrypt(obj.api_secret) if obj.api_secret else ""  # 解密 API Secret（无则空串）| Decrypt API secret or empty string
     # 构造实盘执行器：注入账本、解密后的密钥与 dry_run 开关
     # Build the live executor: inject ledger, decrypted secrets and the dry_run flag.
-    return LiveExecutor(
+    executor = LiveExecutor(
         ledger,  # 账户账本 | Account ledger
         api_key=api_key,  # 解密后的 API Key | Decrypted API key
         api_secret=api_secret,  # 解密后的 API Secret | Decrypted API secret
         dry_run=bool(obj.dry_run),  # 是否仅模拟下单 | Whether to only simulate orders
+        max_price_deviation=float(getattr(obj, "max_price_deviation", 0.0) or 0.0),  # 开仓偏离保护阈值 | Entry deviation guard
     )
+    # 恢复上次对账时刻，使节流跨 tick 生效（审计 M14）| Restore the last sync instant so throttling survives ticks
+    executor._last_sync = _LAST_SYNC.get(obj.id, 0.0)
+    return executor
 
 
 async def run_strategy_tick(
@@ -871,6 +883,7 @@ async def _run_strategy_tick_impl(
         # 对账节流 30 秒：1 分钟周期下每根都做一次，同时避免 1m 风控检查触发额外 4 次 REST
         # Throttle to 30s: reconcile once per bar at 1m, avoiding four extra REST calls per 1m risk check.
         summary = executor.sync_from_exchange(obj.symbol, price=last_price, min_interval=30.0)  # 余额/成交/挂单全量对账 | Full reconciliation
+        _LAST_SYNC[obj.id] = float(getattr(executor, "_last_sync", 0.0) or 0.0)  # 回写对账时刻，跨 tick 节流（审计 M14）| Persist the sync instant
         if summary.get("changed"):  # 有变化时记录，便于审计 | Log when something changed
             logger.info(f"实盘对账修正({obj.symbol})：{summary}")  # 记录修正明细 | Log the adjustments
         # 对账失败必须 fail-closed（审计 M1）：此时账本仍是虚拟本金/旧余额，

@@ -40,6 +40,11 @@ BINANCE_MY_TRADES_URL = "https://api.binance.com/api/v3/myTrades"  # 成交明�
 DEFAULT_KLINE_LIMIT = 300  # 默认拉取 K 线根数 | Default number of candles to fetch
 ORDER_FINAL_STATUS = {"FILLED", "CANCELED", "REJECTED", "EXPIRED"}  # 订单终态集合 | Terminal order statuses
 
+# 客户端交易规则缓存有效期（秒）：交易所会调整 stepSize/minNotional，
+# 长期运行的进程不能永久沿用旧规则（审计 M15）。
+# TTL for the client-side symbol-rules cache; venues do change their filters (audit M15).
+_SYMBOL_RULES_CACHE_TTL = 3600.0
+
 
 def _empty_symbol_rules() -> dict[str, float | str]:  # 空规则：全部按"无约束"处理 | Empty rules: everything unconstrained
     """构造"无约束"的交易对规则 | Build an unconstrained rule set.
@@ -605,11 +610,19 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
             命中缓存直接返回 → 否则请求 exchangeInfo → 解析过滤器 → 写入缓存。
             Return from cache when present → otherwise call exchangeInfo → parse filters → cache.
         """
-        cached = getattr(self, "_symbol_cache", {}).get(symbol)  # 读取缓存 | Read the cache
-        if cached:  # 命中缓存直接返回 | Return immediately on a cache hit
+        # 缓存带 TTL（审计 M15）：交易所会调整 stepSize/minNotional，
+        # 永久缓存会让长期运行的进程一直用旧规则而持续拒单。
+        # The cache is TTL-bound (audit M15): venues change stepSize/minNotional, and a permanent
+        # cache would keep rejecting orders against stale rules in long-running processes.
+        cache = getattr(self, "_symbol_cache", None)  # 读取缓存字典 | Read the cache dict
+        if cache is None:  # 首次调用时初始化 | Initialize on first use
+            cache = {}  # 新建缓存容器 | Create the cache container
+            self._symbol_cache: dict[str, dict[str, float | str]] = cache  # 挂到实例 | Attach to the instance
+            self._symbol_cache_at: dict[str, float] = {}  # 每交易对的缓存时刻 | Per-symbol cache instant
+        cached = cache.get(symbol)  # 读取缓存 | Read the cache
+        cached_at = getattr(self, "_symbol_cache_at", {}).get(symbol, 0.0)  # 缓存写入时刻 | Cache write instant
+        if cached and (time.monotonic() - cached_at) < _SYMBOL_RULES_CACHE_TTL:  # 未过期才命中 | Hit only when fresh
             return cached  # 返回缓存结果 | Return the cached rules
-        if not hasattr(self, "_symbol_cache"):  # 首次调用时初始化缓存字典 | Initialize the cache on first use
-            self._symbol_cache: dict[str, dict[str, float | str]] = {}  # 创建缓存容器 | Create the cache container
         info: dict[str, float | str] = _empty_symbol_rules()  # 默认规则：全部按"无约束"处理 | Default rules: everything unconstrained
         try:  # 规则查询失败不应阻塞交易，仅退化为不规整 | Rule lookup failure must not block trading
             with httpx.Client(timeout=20.0, headers={"User-Agent": "FastTradeQuant/1.0"}) as client:  # 创建客户端 | Create a client
@@ -620,7 +633,9 @@ class BinanceOrderClient:  # 币安现货下单客户端 | Binance spot order cl
             info = _parse_symbol_item(item)  # 复用统一解析器，避免两处逐字段漂移 | Reuse the shared parser so both paths stay identical
         except (httpx.HTTPError, ValueError, IndexError) as exc:  # 查询失败时记录并退化为默认规则 | Log and fall back on failure
             logger.warning(f"交易规则查询失败({symbol})：{exc}")  # 记录告警 | Log a warning
-        self._symbol_cache[symbol] = info  # 写入缓存 | Store in the cache
+        cache[symbol] = info  # 写入缓存 | Store in the cache
+        if hasattr(self, "_symbol_cache_at"):  # 记录写入时刻（TTL 用）| Record the write instant for the TTL
+            self._symbol_cache_at[symbol] = time.monotonic()  # 单调时刻 | Monotonic instant
         return info  # 返回规则 | Return the rules
 
     def normalize_qty(self, symbol: str, qty: float, *, market: bool = True) -> float:  # 按步长规整下单数量 | Round a quantity down to the exchange step
