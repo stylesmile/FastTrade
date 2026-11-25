@@ -1097,6 +1097,10 @@ async def _run_strategy_tick_impl(
                 fee=float(fill["fee"]),  # 手续费 | Fee
                 pnl=(float(fill["pnl"]) if fill.get("pnl") is not None else None),  # 盈亏（有则转 float）| PnL if present
                 reason=fill.get("reason"),  # 成交原因 | Fill reason
+                # 订单标识（审计 M17）：便于把 DB 流水与交易所订单逐一核对。
+                # Order identifiers (audit M17) so rows can be reconciled against exchange orders.
+                client_order_id=(str(fill.get("client_order_id")) if fill.get("client_order_id") else None),  # 幂等单号 | Client order id
+                exchange_order_id=(str(fill.get("order_id")) if fill.get("order_id") else None),  # 交易所单号 | Exchange order id
                 trade_time=trade_time or _naive_utc(),  # 成交时间（兜底当前时间）| Trade time (fallback now)
                 created_id=obj.created_id,  # 创建人（审计）| Creator id (audit)
             )

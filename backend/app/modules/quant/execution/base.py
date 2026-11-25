@@ -121,6 +121,10 @@ class Fill:  # 一笔成交记录 | A single fill record
     reason: str  # 下单原因 | Order reason
     signal_price: float  # 策略发出信号时的价格 | Strategy signal price
     timestamp: str = ""  # 成交时间标签，默认为空串 | Fill timestamp label, default empty
+    # 订单标识（审计 M17）：落成交流水时写入，便于与交易所订单核对。
+    # Order identifiers (audit M17), persisted with the trade record for reconciliation.
+    client_order_id: str = ""  # 本系统幂等订单号 | Idempotent client order id
+    order_id: str = ""  # 交易所订单号 | Exchange order id
 
 
 @dataclass  # 声明数据类装饰器 | Declare dataclass decorator
@@ -147,6 +151,7 @@ class OrderRequest:  # 执行器收到的下单请求 | Order request received b
     reason: str = ""  # 下单原因，默认为空串 | Order reason, default empty
     symbol: str = ""  # 交易对，默认为空串 | Trading symbol, default empty
     client_order_id: str = ""  # 自定义订单号，默认为空串 | Custom order id, default empty
+    exchange_order_id: str = ""  # 交易所返回的订单号（审计 M17）| Exchange order id (audit M17)
     qty_ratio: float = 0.0  # 按比例开仓的比例，0 表示固定数量 | Entry ratio, 0 means a fixed quantity
 
 
@@ -632,6 +637,8 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             reason=order.reason,  # 填充下单原因 | Fill order reason
             signal_price=order.signal_price,  # 填充信号价格 | Fill signal price
             timestamp=timestamp,  # 填充成交时间标签 | Fill timestamp
+            client_order_id=order.client_order_id,  # 幂等单号（审计 M17）| Client order id
+            order_id=str(order.exchange_order_id or ""),  # 交易所单号（审计 M17）| Exchange order id
         )
 
 

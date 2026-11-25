@@ -802,6 +802,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
                 reason=order.reason,  # 填充下单原因 | Fill reason
                 symbol=symbol,  # 填充规范化交易对 | Fill normalized symbol
                 client_order_id=order.client_order_id,  # 保留幂等订单号 | Keep the idempotent order id
+                exchange_order_id=str(result.get("orderId") or ""),  # 交易所单号（审计 M17）| Exchange order id
             )
             # 真实成交价已包含市场滑点，记账时不再叠加配置滑点，避免双重计算
             # Real fills already include market slippage, so do not add the configured slippage again.

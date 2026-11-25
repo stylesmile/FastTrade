@@ -132,4 +132,6 @@ class QuantTradeRecordModel(ModelMixin, UserMixin):
     fee: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, comment="手续费")  # 手续费，默认 0 | Fee, defaults to 0
     pnl: Mapped[float | None] = mapped_column(Float, nullable=True, default=None, comment="已实现盈亏（平仓单）")  # 已实现盈亏，仅平仓单有值 | Realized pnl, only set for closing trades
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None, comment="触发原因")  # 触发原因（如 entry_long）| Trigger reason (e.g. entry_long)
+    client_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True, default=None, comment="本系统幂等订单号")  # 幂等单号（审计 M17）| Idempotent client order id
+    exchange_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="交易所订单号")  # 交易所单号（审计 M17）| Exchange order id
     trade_time: Mapped[datetime | None] = mapped_column(nullable=True, comment="成交时间")  # 成交时间 | Trade timestamp
