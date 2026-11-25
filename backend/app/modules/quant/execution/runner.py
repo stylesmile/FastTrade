@@ -733,6 +733,28 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
                     msg=f"订单成交量未确认（orderId={result.get('orderId')}），已拒绝记账，请人工对账"
                 )  # 拒绝记账 | Refuse booking
             executed_qty = summary["qty"]  # 真实成交量（已确认 > 0）| True quantity (confirmed positive)
+            # 部分成交必须留痕（审计 M10）：回测按全量成交、实盘按部分成交，
+            # 若不记录差额，绩效差异无法归因。差额同时登记为待补量。
+            # Partial fills must be visible (audit M10): the backtest assumes a full fill, so an
+            # unrecorded shortfall makes performance differences unexplainable.
+            shortfall = float(qty) - executed_qty  # 请求量 - 实际成交量 | Requested minus executed
+            if shortfall > 1e-12:  # 确实少成交 | Genuinely under-filled
+                logger.warning(
+                    f"实盘部分成交({symbol} {order.side})：请求 {qty:g} 实际 {executed_qty:g}，差额 {shortfall:g}"
+                )  # 记录部分成交 | Log the partial fill
+                try:  # 差额登记为待补量，交由后续 tick 补单 | Register the shortfall for a later retry
+                    self.ledger.add_remainder(
+                        OrderRequest(
+                            side=order.side,
+                            qty=shortfall,
+                            signal_price=order.signal_price,
+                            reason=f"{order.reason}:partial_fill",
+                            symbol=symbol,
+                            qty_ratio=0.0,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - 登记失败不影响本次记账 | Registration failure must not block booking
+                    logger.warning(f"部分成交差额登记失败({symbol})：{exc}")  # 记录告警 | Log a warning
             real_order = OrderRequest(  # 用实际成交结果构造真实订单请求 | Build real order request from the execution result
                 side=order.side,  # 填充方向 | Fill side
                 qty=executed_qty,  # 填充实际成交量 | Fill executed qty
