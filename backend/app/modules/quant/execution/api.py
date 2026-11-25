@@ -383,7 +383,11 @@ class StrategyAPI:
             - str: 订单号字符串 | Client order id string.
         """
         raw_ts = "".join(ch for ch in str(self.bar_ts) if ch.isalnum())  # 只保留字母数字，去掉冒号/加号 | Keep alnum chars only
-        base = f"{getattr(self, 'symbol', '') or 'sym'}-{raw_ts or 'na'}-{side}-{self._seq}"  # 组装可读订单号 | Assemble a readable order id
+        # 统一加 "ft" 前缀（审计 M4）：对账撤单时据此识别"本系统创建的订单"，
+        # 避免把用户在同一交易对下手动挂的保护性止损/限价单当成孤儿单撤掉。
+        # A uniform "ft" prefix (audit M4) lets reconciliation tell our own orders apart from a
+        # user's manual protective orders on the same symbol.
+        base = f"ft-{getattr(self, 'symbol', '') or 'sym'}-{raw_ts or 'na'}-{side}-{self._seq}"  # 组装可读订单号 | Assemble a readable order id
         return base[:36]  # 截断到币安长度上限 | Truncate to the Binance limit
 
     def buy(  # 开多/加多 | Open/increase long

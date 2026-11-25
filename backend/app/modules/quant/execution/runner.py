@@ -35,6 +35,11 @@ from .base import AccountLedger, Fill, OrderRequest, RunMode  # 导入账本/成
 from .exchange import fetch_klines_async, order_fill_summary, sum_trade_commission  # 导入行情与订单结果解析 | Import market data and order-result parsing
 from .reconcile import reconcile_summary, replay_trades, stale_open_orders  # 导入对账纯函数 | Import reconciliation helpers
 
+# 本系统下单的 clientOrderId 前缀（审计 M4）：对账只撤销带此前缀的挂单，
+# 避免误撤用户在同一账户手动挂的保护性订单。
+# Prefix of client order ids created by this system (audit M4); reconciliation only cancels these.
+_SYSTEM_ORDER_PREFIX = "ft-"
+
 
 class Executor(Protocol):  # 执行器协议 | Executor protocol
     """执行器协议：把订单请求变成成交 | Executor protocol: turn order requests into fills.
@@ -942,6 +947,14 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         try:  # 挂单查询/撤销失败只告警 | Query/cancel failures only warn
             open_orders = self._client.open_orders(resolved)  # 查询当前挂单 | List open orders
             for order in stale_open_orders(open_orders, open_order_ttl):  # 只处理超期挂单 | Only handle stale ones
+                # 只撤销本系统创建的订单（审计 M4）：用户在共享账户同一交易对下手动挂的
+                # 保护性止损/限价单，超期后不应被当成"孤儿单"静默撤销。
+                # Only cancel orders created by this system (audit M4): a user's manual protective
+                # stop/limit on the same symbol must not be silently cancelled as an orphan.
+                client_id = str(order.get("clientOrderId") or "")  # 客户端订单号 | Client order id
+                if client_id and not client_id.startswith(_SYSTEM_ORDER_PREFIX):  # 非本系统订单 | Not ours
+                    logger.info(f"跳过非本系统挂单({resolved})：orderId={order.get('orderId')} clientOrderId={client_id}")  # 记录跳过 | Log the skip
+                    continue  # 不撤销 | Leave it alone
                 try:  # 单笔撤单失败不影响其余 | One cancel failure must not block the rest
                     self._client.cancel_order(resolved, order_id=order.get("orderId"))  # 撤单 | Cancel it
                     cancelled += 1  # 计数 | Count
