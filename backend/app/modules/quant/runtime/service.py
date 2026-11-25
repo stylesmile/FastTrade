@@ -66,6 +66,7 @@ from ..schema import (  # 从 schema 导入相关请求/响应模型 | Import re
 )
 from ..strategy.loader import load_strategy  # 导入策略加载器（读取风控属性）| Import the strategy loader to read risk attributes
 from ..strategy.trading_base import interval_to_seconds  # 导入周期换算（bar 对齐）| Import the interval helper for bar alignment
+from .errors import is_retryable_error as _is_retryable_error  # 导入错误分类（可重试 vs 致命）| Import the retryable/fatal classifier
 
 # 周期 → tick 间隔秒数（至少为基础间隔）
 # 中文：将 K 线周期映射到建议的 tick 间隔（秒），实际取值不会小于基础间隔。
@@ -732,7 +733,17 @@ async def _run_strategy_tick_impl(
         logger.warning(f"实盘现货不支持杠杆，实例 {obj.id} 已按 1 倍记账（配置为 {leverage} 倍）")  # 记录告警 | Log a warning
         leverage = 1.0  # 强制 1 倍 | Force 1x
     ledger = AccountLedger.from_snapshot(obj.account, fee_rate=obj.fee_rate, slippage=obj.slippage, risk=risk, leverage=leverage)  # 从快照恢复账户账本（杠杆以实例配置为准）| Restore the ledger, using the instance's leverage
-    executor = _build_executor(obj, ledger)  # 按模式构造执行器 | Build executor by mode
+    # 构造执行器可能因缺少密钥/解密失败而抛异常（审计 M18）。必须在落库范围内捕获，
+    # 否则实例会"运行中但每根 bar 都失败"，而 last_error 恒为 None，用户看不到任何原因。
+    # Building the executor can fail on missing/undecryptable credentials (audit M18). It must be
+    # inside the persist-on-error scope, otherwise the instance keeps failing with last_error=None.
+    try:
+        executor = _build_executor(obj, ledger)  # 按模式构造执行器 | Build executor by mode
+    except Exception as exc:  # noqa: BLE001 - 构造失败需落库供页面排查 | Persist build failures for the UI
+        obj.status = 2  # 标记异常状态 | Mark error status
+        obj.last_error = f"执行器初始化失败：{exc}"  # 记录可读错误 | Store a readable error
+        await db.commit()  # 提交错误信息 | Commit the error info
+        raise  # 上抛交由调用方处理 | Re-raise for the caller
     # 实盘现货不能做空：策略里若有 sellshort/buycover 分支，回测会成交、实盘会静默拒单，
     # 绩效完全不可比。这里在真实现货实例上告警一次，避免"回测赚钱、实盘空仓"的困惑。
     # Spot live cannot short: a strategy with sellshort/buycover branches trades in the backtest but
@@ -744,6 +755,7 @@ async def _run_strategy_tick_impl(
             logger.warning(f"策略 {obj.strategy_name} 含 sellshort/buycover 分支，但实盘现货不支持做空，这些信号将被拒绝")  # 记录告警 | Log the warning
     # 实盘先与交易所对账：用真实可用余额覆盖虚拟资金，避免按 10000 虚拟本金下真实单
     # Reconcile first in live mode: overwrite virtual cash with the real balance before sizing.
+    entries_blocked = False  # 是否禁止本轮开仓（对账失败时置 True）| Whether entries are blocked this tick
     if isinstance(executor, LiveExecutor) and not executor.dry_run:  # 仅真实下单的实盘实例需要对账 | Only real live instances need reconciliation
         last_price = float((obj.last_result or {}).get("price") or 0.0)  # 上次 tick 价格，用于持仓成本兜底 | Last tick price for cost fallback
         # 对账节流 30 秒：1 分钟周期下每根都做一次，同时避免 1m 风控检查触发额外 4 次 REST
@@ -751,6 +763,16 @@ async def _run_strategy_tick_impl(
         summary = executor.sync_from_exchange(obj.symbol, price=last_price, min_interval=30.0)  # 余额/成交/挂单全量对账 | Full reconciliation
         if summary.get("changed"):  # 有变化时记录，便于审计 | Log when something changed
             logger.info(f"实盘对账修正({obj.symbol})：{summary}")  # 记录修正明细 | Log the adjustments
+        # 对账失败必须 fail-closed（审计 M1）：此时账本仍是虚拟本金/旧余额，
+        # 若继续按它计算仓位并下真实单，会出现超买或数量错位。
+        # 用独立标记 entries_blocked 表示"禁止开仓"，不改写 risk_only，
+        # 以免影响占位写入（_touch_tick_time）与风控心跳语义。
+        # Reconciliation failure must fail closed (audit M1). Use a dedicated flag instead of
+        # rewriting risk_only, which also controls claim writes and heartbeat semantics.
+        if summary.get("ok") is False:  # 对账失败 | Reconciliation failed
+            entries_blocked = True  # 禁止本轮开仓 | Block entries for this tick
+            logger.error(f"实盘对账失败({obj.symbol})，本轮禁止开仓：{summary.get('error')}")  # 记录原因 | Log the reason
+            obj.last_error = f"实盘对账失败，本轮禁止开仓：{summary.get('error')}"  # 落库供页面查看 | Persist for the UI
     allow_short = bool(obj.allow_short) if obj.mode == RunMode.PAPER.value else bool(obj.allow_short and obj.dry_run)  # 计算是否允许做空：实盘仅 dry_run 时允许 | Decide if shorting is allowed
     # 交易对规则（最小名义额等）来自币安 exchangeInfo，带进程缓存与 TTL：命中时是纯内存读，
     # 不会阻塞事件循环；查询失败退化为"无约束"，不因规则接口抖动而中断交易。
@@ -781,16 +803,30 @@ async def _run_strategy_tick_impl(
             fill_basis_hint=fill_basis,  # 成交价口径（next_open/mid_fallback）| Fill-price basis
             spread_ratio=spread_ratio,  # 半价差（仅 mid_fallback 生效）| Half-spread for mid-based fills
             min_notional=min_notional,  # 交易所最小名义额，模拟盘同口径校验 | Same venue floor for paper mode
+            entries_blocked=entries_blocked,  # 对账失败时禁止开仓（退出仍放行）| Block entries after a failed reconciliation
         )
     except Exception as exc:  # noqa: BLE001 - 任何失败落库，供页面排查 | Persist any failure for UI troubleshooting
-        obj.status = 2  # 标记异常状态 | Mark error status
-        obj.last_error = str(exc)  # 记录错误文案 | Store error message
+        # 区分可重试错误与致命错误：网络抖动/限流/交易所维护属可重试，
+        # 若也置 status=2，实例会被轮询循环判定为"已停止"而永久退出，
+        # 持仓随之失去风控保护（审计 M5）。可重试错误保持 status=1，仅记录 last_error。
+        # Distinguish retryable from fatal errors: flipping status=2 on a transient network
+        # error makes the poll loop exit permanently and drops risk protection (audit M5).
+        if _is_retryable_error(exc):  # 可重试 | Retryable
+            obj.last_error = str(exc)  # 记录错误但不改状态 | Record the error, keep running
+            logger.warning(f"量化实时策略 tick 可重试失败({strategy_id})，保持运行：{exc}")  # 告警 | Warn
+        else:  # 致命错误 | Fatal
+            obj.status = 2  # 标记异常状态 | Mark error status
+            obj.last_error = str(exc)  # 记录错误文案 | Store error message
         _touch_tick_time(obj, risk_only=risk_only)  # 心跳失败同样不写占位 | Failed heartbeats leave the claim alone too
         await db.commit()  # 提交错误信息 | Commit the error info
         raise  # 重新抛出异常交由调用方处理 | Re-raise for the caller
 
     # 持久化账户与最近结果 | Persist account snapshot and latest result
-    obj.account = executor.snapshot()  # 写回最新账户快照 | Write back latest account snapshot
+    # 必须传入当前价：AccountLedger.snapshot() 只在 price>0 时计算 equity，
+    # 否则 equity 恒为 0，前端"净值/收益"列会对所有实例显示 0.00 / -100%。
+    # Pass the current price: snapshot() only computes equity when price > 0, otherwise the
+    # UI net-value column shows 0.00 / -100% for every instance.
+    obj.account = executor.snapshot(price=float(result.price or 0.0))  # 写回带净值的最新账户快照 | Persist the snapshot including equity
     payload = result.to_dict()  # 转成可落库字典 | Convert into a persistable dict
     if risk_only:  # 盘中风控结果不能覆盖信号 bar | An intra-bar risk result must not overwrite the signal bar
         previous = dict(obj.last_result or {})  # 取上次结果 | Read the previous result
@@ -932,6 +968,21 @@ class RuntimeManager:
         async with async_db_session() as db:  # 打开数据库会话 | Open a DB session
             obj = await db.get(QuantLiveStrategyModel, strategy_id)  # 按主键查询实例 | Fetch instance by primary key
             if obj and not obj.is_deleted:  # 实例存在且未删除才更新 | Update only if instance exists and is not deleted
+                # 停止后轮询任务不再运行，风控（止损/熔断）也随之失效。
+                # 若此时仍有持仓，必须明确告知用户"敞口已无保护"，否则会出现
+                # "点了停止、以为安全了，实际仓位裸奔"（审计 M6）。
+                # Stopping also disables risk evaluation. Warn loudly when a position is still
+                # open, otherwise the user believes stopping made them safe while exposure remains.
+                account = dict(obj.account or {})  # 读取账户快照 | Read the account snapshot
+                long_qty = float(account.get("long_qty") or 0.0)  # 多头持仓 | Long position
+                short_qty = float(account.get("short_qty") or 0.0)  # 空头持仓 | Short position
+                if abs(long_qty) > 1e-12 or abs(short_qty) > 1e-12:  # 仍有持仓 | Position still open
+                    warning = (
+                        f"实例已停止，但仍有持仓（多头 {long_qty:g} / 空头 {short_qty:g}），"
+                        "止损与熔断已停止评估，请手动平仓或重新启动"
+                    )
+                    obj.last_error = warning  # 落库供页面展示 | Persist for the UI
+                    logger.warning(f"量化实例停止但仍有持仓({strategy_id})：多 {long_qty:g} 空 {short_qty:g}")  # 记录告警 | Log a warning
                 obj.status = 0  # 置为停止状态 | Set status to stopped
                 await db.commit()  # 提交状态变更 | Commit the status change
 
