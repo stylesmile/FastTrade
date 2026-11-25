@@ -32,6 +32,7 @@ from ..strategy.loader import load_strategy  # 导入策略加载器 | Import st
 from ..strategy.trading_base import bar_is_closed, sizing_qty  # 导入周期换算/收盘判定/数量换算 | Import interval, closure and sizing helpers
 from .api import StrategyAPI  # 导入统一策略交易接口 | Import unified StrategyAPI
 from .base import AccountLedger, Fill, OrderRequest, RunMode  # 导入账本/成交/订单请求/运行模式 | Import ledger, fill, order request, run mode
+from .consistency import check_ledger_consistency  # 导入账本一致性自检（审计 M2/P4）| Import the ledger consistency check
 from .exchange import fetch_klines_async, order_fill_summary, sum_trade_commission  # 导入行情与订单结果解析 | Import market data and order-result parsing
 from .reconcile import reconcile_summary, replay_trades, stale_open_orders  # 导入对账纯函数 | Import reconciliation helpers
 
@@ -941,6 +942,16 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         real_cost = float(replay.get("avg_cost") or 0.0) if trustworthy and replay.get("avg_cost") else None  # 复算成本 | Replayed cost
         if replay and not trustworthy:  # 不可信时记录原因，便于排查 | Log why the replay was rejected
             logger.warning(f"成交明细不足以校正盈亏({resolved})：complete={replay.get('complete')} fees_complete={replay.get('fees_complete')} truncated={truncated}")  # 记录原因 | Log the reason
+        # 账本一致性自检（审计 M2/P4）：用流水复算持仓与账本快照比对，
+        # 差异说明可能崩溃丢流水或重复记账；窗口截断时只提示不判定。
+        # Ledger consistency self-check (audit M2/P4): compare the replayed position against the
+        # ledger snapshot; a truncated window only warns without concluding.
+        if replay:  # 有复算结果才自检 | Only check when a replay exists
+            consistency = check_ledger_consistency(ledger_long_qty=self.ledger.long_qty, replay=replay)  # 一致性校验 | Consistency check
+            if not consistency.consistent:  # 不一致 | Inconsistent
+                logger.error(f"账本一致性告警({resolved})：{consistency.message}")  # 记录错误 | Log the error
+            elif not consistency.replay_complete:  # 窗口不完整 | Incomplete window
+                logger.warning(f"账本一致性未判定({resolved})：{consistency.message}")  # 记录告警 | Log the warning
 
         # 2) 余额校正：现金、多头；现货没有空头，账本里若有残留必须清零
         # 2) Balance correction: cash and long; spot has no shorts, so any leftover must be cleared.
