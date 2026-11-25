@@ -814,6 +814,16 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
                 fee_override=fee_override,  # 回填交易所真实手续费 | Backfill the real exchange fee
             )
 
+        # 盘口缺失/过期时 _cap_by_depth 会按"无约束"放行（审计 P2）。断线、冷启动、
+        # 薄盘口恰恰是最不该假设"无限流动性"的时刻：模拟盘同样应保守处理，
+        # 否则会在最不利的时点满量成交，系统性高估策略容量。
+        # A missing/stale book makes _cap_by_depth unconstrained (audit P2). Disconnected or thin
+        # books are exactly when unlimited liquidity must not be assumed; paper mode should be
+        # conservative too, otherwise it systematically overstates strategy capacity.
+        _paper_exit = order.side in {"sell", "buycover"} and order.reason not in {"entry_long", "entry_short"}
+        if depth is None and not _paper_exit:  # 无盘口且为开仓单 | No book and this is an entry
+            self.ledger.add_remainder(_replace_qty(order, float(order.qty)))  # 留待下次补成交 | Retry on a later tick
+            return None  # 本次不成交 | Do not fill this time
         capped = _cap_by_depth(order, depth)  # dry_run 同样受深度约束 | Dry-run is depth-capped too
         if capped is None:  # 深度不足视为未成交 | Insufficient depth means no fill
             return None  # 返回未成交 | Return no fill
