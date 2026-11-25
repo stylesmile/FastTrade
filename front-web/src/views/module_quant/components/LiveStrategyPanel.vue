@@ -129,16 +129,46 @@
           <template #default="{ row }">
             <!-- 优先展示最近一次 tick（含盘中风控心跳），last_tick_time 只记录信号周期 -->
             <div>{{ row.last_result?.tick_time || row.last_tick_time || '-' }}</div>
-            <div v-if="row.last_error" class="text-xs text-red-500" :title="row.last_error">异常</div>
+            <!-- 错误原因用可点击的弹出层而非 title：移动端/触屏无 hover，title 等于看不到 -->
+            <el-popover v-if="row.last_error" placement="left" trigger="click" :width="360">
+              <template #reference>
+                <span class="text-xs text-red-500 cursor-pointer underline">异常（点击查看）</span>
+              </template>
+              <div class="text-xs break-all whitespace-pre-wrap">{{ row.last_error }}</div>
+            </el-popover>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" :disabled="row.status === 1" @click="handleStart(row)">启动</el-button>
-            <el-button link type="warning" :disabled="row.status !== 1" @click="handleStop(row)">停止</el-button>
-            <el-button link type="success" :loading="tickingId === row.id" @click="handleTick(row)">运行一次</el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:start']"
+              link
+              type="primary"
+              :disabled="row.status === 1"
+              @click="handleStart(row)"
+            >
+              启动
+            </el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:start']"
+              link
+              type="warning"
+              :disabled="row.status === 0"
+              @click="handleStop(row)"
+            >
+              停止
+            </el-button>
+            <el-button
+              v-hasPerm="['module_quant:live:run']"
+              link
+              type="success"
+              :loading="tickingId === row.id"
+              @click="handleTick(row)"
+            >
+              运行一次
+            </el-button>
             <el-button link @click="handleSelect(row)">详情</el-button>
-            <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+            <el-button v-hasPerm="['module_quant:live:delete']" link type="danger" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -307,7 +337,21 @@ const handleCreate = async () => {
   }
 };
 
+/** 实盘真实下单是否需要二次确认：仅 live 且关闭 dry-run 时。 */
+const needsRealTradeConfirm = (row: LiveRow): boolean => props.mode === "live" && row.dry_run === false;
+
 const handleStart = async (row: LiveRow) => {
+  if (needsRealTradeConfirm(row)) {
+    try {
+      await ElMessageBox.confirm(
+        `实例「${row.name}」已关闭 dry-run，启动后将使用真实资金交易 ${row.symbol}，确认启动？`,
+        "实盘交易确认",
+        { type: "warning", confirmButtonText: "确认启动", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   await QuantLiveAPI.start(row.id);
   ElMessage.success("已启动");
   await fetchList();
@@ -315,11 +359,23 @@ const handleStart = async (row: LiveRow) => {
 
 const handleStop = async (row: LiveRow) => {
   await QuantLiveAPI.stop(row.id);
-  ElMessage.success("已停止");
+  // 停止后风控随之失效；若后端提示仍有持仓，必须显式告知用户敞口未平
+  ElMessage.warning("已停止；若仍有持仓，止损与熔断将不再评估，请及时平仓");
   await fetchList();
 };
 
 const handleTick = async (row: LiveRow) => {
+  if (needsRealTradeConfirm(row)) {
+    try {
+      await ElMessageBox.confirm(
+        `实例「${row.name}」已关闭 dry-run，运行一次将立即发出真实市价单（${row.symbol}），确认执行？`,
+        "真实下单确认",
+        { type: "warning", confirmButtonText: "确认下单", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   tickingId.value = row.id;
   try {
     const { data: res } = await QuantLiveAPI.tick(row.id);
