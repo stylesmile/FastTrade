@@ -25,6 +25,8 @@ from dataclasses import asdict, dataclass, field  # 导入 dataclass 工具 | Im
 from enum import Enum  # 导入 Enum 基类 | Import Enum base class for enumerations
 from typing import Any  # 导入 Any 类型 | Import Any for generic dict/value typing
 
+from app.core.logger import logger  # 导入项目日志器（待补队列丢弃留痕用）| Import the project logger for remainder-drop warnings
+
 from ..strategy.trading_base import apply_slippage as _apply_slippage  # 复用共享滑点定价函数 | Reuse the shared slippage pricing helper
 from .risk import RiskSettings, gap_fill_price, long_stop_price, short_stop_price  # 导入风控规则 | Import risk rules
 
@@ -471,10 +473,18 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         if order.qty <= 1e-12:  # 剩余量过小没有重试价值 | Too small to be worth retrying
             return  # 直接忽略 | Ignore it
         self.remainders.append(order)  # 追加到待补队列 | Append to the retry queue
-        # 队列上限保护：极端行情下深度长期不足时避免无限堆积，只保留最近的若干笔
-        # Bound the queue so a persistently thin book cannot grow it without limit.
+        # 队列上限保护：极端行情下深度长期不足时避免无限堆积，只保留最近的若干笔。
+        # 丢弃时必须留痕（审计 P3）：静默丢弃会让"少成交"再次变得不可归因，
+        # 而记录原因正是本模块存在的意义。
+        # Bound the queue so a persistently thin book cannot grow it without limit. Dropping must
+        # be logged (audit P3): silent drops make the under-trading unexplainable again.
         if len(self.remainders) > 5:  # 最多保留 5 笔 | Keep at most five orders
+            dropped = self.remainders[:-5]  # 被丢弃的最旧订单 | The oldest orders being dropped
             del self.remainders[:-5]  # 丢弃最旧的 | Drop the oldest ones
+            logger.warning(
+                f"待补成交队列已满，丢弃 {len(dropped)} 笔最旧剩余量（合计 {sum(float(o.qty) for o in dropped):.8g}），"
+                "模拟盘可能出现系统性少成交"
+            )  # 记录丢弃原因 | Log why they were dropped
 
     def take_remainders(self) -> list[OrderRequest]:  # 取出并清空待补订单 | Drain the remainder queue
         """取出待补成交订单并清空队列（由下一次 tick 调用）| Drain remainders for the next tick.
