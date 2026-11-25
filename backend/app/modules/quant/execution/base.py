@@ -153,6 +153,12 @@ class OrderRequest:  # 执行器收到的下单请求 | Order request received b
     client_order_id: str = ""  # 自定义订单号，默认为空串 | Custom order id, default empty
     exchange_order_id: str = ""  # 交易所返回的订单号（审计 M17）| Exchange order id (audit M17)
     qty_ratio: float = 0.0  # 按比例开仓的比例，0 表示固定数量 | Entry ratio, 0 means a fixed quantity
+    # 单笔成本覆盖（对比 vnpy 的不足补齐）：None 表示沿用账户级配置。
+    # 用于模拟"这笔单走 maker 费率"或"该品种费率不同"等场景，无需改账户设置。
+    # Per-order cost overrides (gap vs vnpy): None means use the account-level setting.
+    fee_rate_override: float | None = None  # 单笔费率覆盖 | Per-order fee rate override
+    slippage_override: float | None = None  # 单笔滑点覆盖 | Per-order slippage override
+    is_maker: bool = False  # 是否 maker（挂单）成交 | Whether this is a maker fill
 
 
 class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account ledger: cash/positions/cost/PnL
@@ -209,6 +215,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         self.short_proceeds = 0.0  # 初始化空头均价所得为 0 | Init average short proceeds to 0
         self.realized_pnl = 0.0  # 初始化累计已实现盈亏为 0 | Init cumulative realized PnL to 0
         self.total_fee = 0.0  # 初始化累计手续费为 0 | Init cumulative total fee to 0
+        self.turnover = 0.0  # 累计成交额（滑点成本估算用）| Cumulative traded notional
         # 风控状态：持仓期极值用于移动止损，净值峰值用于回撤熔断
         # Risk state: holding-period extremes for trailing stops, equity peak for the drawdown breaker.
         self.risk = risk or RiskSettings()  # 保存风控配置，None 时为全关闭 | Store risk config, all disabled when None
@@ -380,6 +387,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             "short_proceeds": self.short_proceeds,  # 空头均价所得 | Average short proceeds
             "realized_pnl": self.realized_pnl,  # 累计已实现盈亏 | Cumulative realized PnL
             "total_fee": self.total_fee,  # 累计手续费 | Cumulative total fee
+            "turnover": self.turnover,  # 累计成交额 | Cumulative traded notional
             # 有价格时按市价计净值；无价格时回退初始资金（创建时无持仓，净值等于本金），
             # 避免落库 equity=0 导致前端把每个实例都显示成 -100%。
             # With a price, value at market; without one, fall back to the initial cash (no position
@@ -437,6 +445,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         ledger.short_proceeds = float(data.get("short_proceeds", 0.0))  # 恢复空头所得，缺失为 0 | Restore short proceeds, default 0
         ledger.realized_pnl = float(data.get("realized_pnl", 0.0))  # 恢复已实现盈亏，缺失为 0 | Restore realized PnL, default 0
         ledger.total_fee = float(data.get("total_fee", 0.0))  # 恢复累计手续费，缺失为 0 | Restore total fee, default 0
+        ledger.turnover = float(data.get("turnover", 0.0))  # 恢复累计成交额 | Restore cumulative notional
         ledger.long_peak = float(data.get("long_peak", 0.0))  # 恢复多头持仓期最高价 | Restore the long holding peak
         ledger.short_trough = float(data.get("short_trough", 0.0))  # 恢复空头持仓期最低价 | Restore the short holding trough
         ledger.peak_equity = float(data.get("peak_equity") or data.get("initial_cash") or ledger.cash)  # 恢复净值峰值 | Restore the equity peak
@@ -540,7 +549,8 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         if raw_price <= 0:  # 原始价格非正时无法成交 | Cannot fill when raw price is non-positive
             return None  # 返回 None 表示未成交 | Return None for no fill
         is_buy_side = order.side in {OrderSide.BUY.value, OrderSide.BUYCOVER.value}  # 判断是否为买入方向（含平空）| Determine if side is buy-type (incl. buycover)
-        price = _apply_slippage(raw_price, is_buy_side, self.slippage) if apply_slippage else float(raw_price)  # 买加滑点卖减滑点；真实成交价不再叠加 | Slippage by side; skip for real fills
+        effective_slippage = self.slippage if order.slippage_override is None else max(0.0, float(order.slippage_override))  # 单笔覆盖优先 | Per-order override wins
+        price = _apply_slippage(raw_price, is_buy_side, effective_slippage) if apply_slippage else float(raw_price)  # 买加滑点卖减滑点；真实成交价不再叠加 | Slippage by side; skip for real fills
         if price <= 0:  # 滑点后价格非正时无法成交 | Cannot fill if slipped price is non-positive
             return None  # 返回 None 表示未成交 | Return None for no fill
 
@@ -574,7 +584,8 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
 
         notional = qty * price  # 计算成交金额（数量 × 价格）| Compute notional (qty × price)
         if fee_override is None:  # 未提供真实手续费时按费率估算 | Estimate from the rate when no real fee is given
-            fee = notional * self.fee_rate  # 计算手续费（金额 × 费率）| Compute fee (notional × rate)
+            effective_fee_rate = self.fee_rate if order.fee_rate_override is None else max(0.0, float(order.fee_rate_override))  # 单笔费率覆盖优先 | Per-order rate override wins
+            fee = notional * effective_fee_rate  # 计算手续费（金额 × 费率）| Compute fee (notional × rate)
         else:  # 提供了交易所回填的真实手续费 | A real exchange fee was provided
             fee = max(0.0, float(fee_override))  # 真实手续费不允许为负 | Real fees cannot be negative
         pnl: float | None = None  # 初始化盈亏为 None，仅平仓时赋值 | Init PnL to None, set only on closing
@@ -627,6 +638,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         if pnl is not None:  # 仅平仓产生的盈亏需要累计 | Only accumulate PnL produced by closing
             self.realized_pnl += pnl  # 累加本笔已实现盈亏 | Accumulate realized PnL
         self.total_fee += fee  # 累加本笔手续费 | Accumulate total fee
+        self.turnover += notional  # 累加成交额 | Accumulate traded notional
 
         return Fill(  # 构造并返回成交记录 | Build and return the fill record
             side=order.side,  # 填充成交方向 | Fill side

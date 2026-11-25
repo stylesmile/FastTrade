@@ -169,6 +169,31 @@ class StrategyAPI:
         return self.ledger.equity_at(self.current_price)  # 委托账本按当前价计算净值 | Delegate to ledger for equity
 
     @property  # 声明属性装饰器 | Declare property decorator
+    def fee_rate(self) -> float:  # 手续费率访问器 | Fee rate accessor
+        """当前生效的单边手续费率 | The effective one-way fee rate."""
+        return self.ledger.fee_rate  # 读取账本费率 | Read the ledger fee rate
+
+    @property  # 声明属性装饰器 | Declare property decorator
+    def slippage(self) -> float:  # 滑点比例访问器 | Slippage accessor
+        """当前生效的滑点比例 | The effective slippage ratio."""
+        return self.ledger.slippage  # 读取账本滑点 | Read the ledger slippage
+
+    @property  # 声明属性装饰器 | Declare property decorator
+    def total_fee(self) -> float:  # 累计手续费访问器 | Cumulative fees accessor
+        """累计手续费（对比 vnpy：策略可直接读取成本）| Cumulative fees paid so far."""
+        return self.ledger.total_fee  # 读取账本累计手续费 | Read the ledger's cumulative fee
+
+    @property  # 声明属性装饰器 | Declare property decorator
+    def total_slippage_cost(self) -> float:  # 累计滑点成本估算 | Estimated cumulative slippage cost
+        """按成交额估算的累计滑点成本 | Estimated cumulative slippage cost.
+
+        说明 | Notes:
+            滑点已体现在成交价中，账本不单独记录金额；这里用"累计成交额 × 滑点比例"估算量级。
+            Slippage is baked into fill prices; this estimates it as notional × slippage.
+        """
+        return float(self.ledger.turnover or 0.0) * float(self.ledger.slippage)  # 成交额 × 滑点 | Notional × slippage
+
+    @property  # 声明属性装饰器 | Declare property decorator
     def cash(self) -> float:  # 可用现金访问器 | Available cash accessor
         """可用现金 | Available cash.
 
@@ -320,6 +345,9 @@ class StrategyAPI:
         signal_price: float,  # 信号价格 | Signal price
         reason: str,  # 下单原因 | Order reason
         qty_ratio: float = 0.0,  # 按比例开仓的比例，0 表示固定数量 | Entry ratio, 0 for a fixed quantity
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:  # 返回是否受理 | Whether accepted
         """构造订单请求并交给执行器 | Build an order request and hand it to the executor.
 
@@ -356,6 +384,9 @@ class StrategyAPI:
             reason=reason,  # 设置下单原因 | Set order reason
             symbol=getattr(self, "symbol", ""),  # 读取交易对，缺失回退空串 | Read symbol, fallback to empty
             client_order_id=client_order_id,  # 注入幂等订单号 | Inject the idempotent order id
+            fee_rate_override=fee_rate,  # 单笔费率覆盖 | Per-order fee override
+            slippage_override=slippage,  # 单笔滑点覆盖 | Per-order slippage override
+            is_maker=is_maker,  # maker 成交标记 | Maker fill flag
             qty_ratio=max(0.0, float(qty_ratio)),  # 按比例开仓的比例（成交价重算用）| Entry ratio for fill-price sizing
         )
         accepted = bool(self._submit(request))  # 调用下单回调并转为布尔受理结果 | Invoke callback and coerce to bool
@@ -396,6 +427,9 @@ class StrategyAPI:
         amount: float | None = None,  # 指定数量，None 时按现金比例计算 | Explicit qty, else compute from cash ratio
         ratio: float = 0.95,  # 可用现金下单比例 | Ratio of available cash to use
         reason: str = "",  # 下单原因 | Order reason
+            fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:  # 返回是否受理 | Return whether accepted
         """开多/加多。未指定数量时按可用现金的 ratio 比例买入 | Open/increase long; size by cash ratio when amount omitted.
 
@@ -431,7 +465,7 @@ class StrategyAPI:
         # 否则策略显式传入的 price 会改变定仓基准，与回测口径产生偏差。
         # qty_ratio>0 marks a ratio-sized entry: the executor re-sizes at the real fill price, so an
         # explicit `price` can no longer shift the sizing basis away from the backtest's.
-        return self._emit("buy", qty, signal_price, reason, qty_ratio=ratio if amount is None else 0.0)  # 提交买入订单 | Submit the buy order
+        return self._emit("buy", qty, signal_price, reason, qty_ratio=ratio if amount is None else 0.0, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 透传单笔成本覆盖 | Forward per-order cost overrides  # 提交买入订单 | Submit the buy order
 
     def sell(  # 平多/减多 | Close/reduce long
         self,  # 实例自身引用 | Instance reference
@@ -439,6 +473,9 @@ class StrategyAPI:
         amount: float | None = None,  # 指定数量，None 时用持仓比例 | Explicit qty, else use holding ratio
         ratio: float = 1.0,  # 多头持仓卖出比例 | Ratio of long holdings to sell
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:  # 返回是否受理 | Return whether accepted
         """平多/减多。默认卖出全部多头持仓 | Close/reduce long; sell all long holdings by default.
 
@@ -457,7 +494,7 @@ class StrategyAPI:
             self.log("当前没有多头持仓，忽略卖出")  # 记录无持仓日志 | Log no-position message
             return False  # 返回下单失败 | Return submission failure
         qty = self.ledger.long_qty * ratio if amount is None else min(float(amount), self.ledger.long_qty)  # 按比例或指定量计算卖出数量，且不超过持仓 | Compute sell qty by ratio or amount, capped by holdings
-        return self._emit("sell", qty, float(price or self.current_price), reason)  # 构造并提交卖出订单 | Build and submit sell order
+        return self._emit("sell", qty, float(price or self.current_price), reason, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 构造并提交卖出订单，透传单笔成本覆盖 | Build and submit sell order with cost overrides
 
     def sellshort(  # 开空 | Open short
         self,  # 实例自身引用 | Instance reference
@@ -465,6 +502,9 @@ class StrategyAPI:
         amount: float | None = None,  # 指定数量，None 时按净值比例计算 | Explicit qty, else compute from equity ratio
         ratio: float = 0.5,  # 账户净值开空比例 | Ratio of equity to short with
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:  # 返回是否受理 | Return whether accepted
         """开空。未指定数量时按账户净值的 ratio 比例开空 | Open short; size by equity ratio when amount omitted.
 
@@ -499,7 +539,7 @@ class StrategyAPI:
             if amount is None  # 未指定数量时走比例计算分支 | Branch when amount not specified
             else float(amount)  # 指定数量时直接转换使用 | Branch when amount specified
         )
-        return self._emit("sellshort", qty, signal_price, reason, qty_ratio=ratio if amount is None else 0.0)  # 提交开空订单 | Submit the short order
+        return self._emit("sellshort", qty, signal_price, reason, qty_ratio=ratio if amount is None else 0.0, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 透传单笔成本覆盖 | Forward per-order cost overrides  # 提交开空订单 | Submit the short order
 
     def buycover(  # 平空 | Cover short
         self,  # 实例自身引用 | Instance reference
@@ -507,6 +547,9 @@ class StrategyAPI:
         amount: float | None = None,  # 指定数量，None 时用持仓比例 | Explicit qty, else use holding ratio
         ratio: float = 1.0,  # 空头持仓平仓比例 | Ratio of short holdings to cover
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:  # 返回是否受理 | Return whether accepted
         """平空。默认买入平掉全部空头持仓 | Cover short; buy to cover all short holdings by default.
 
@@ -528,7 +571,7 @@ class StrategyAPI:
             self.log("当前没有空头持仓，忽略平空")  # 记录无持仓日志 | Log no-position message
             return False  # 返回下单失败 | Return submission failure
         qty = self.ledger.short_qty * ratio if amount is None else min(float(amount), self.ledger.short_qty)  # 按比例或指定量计算平空数量，且不超过空头持仓 | Compute cover qty by ratio or amount, capped by short holdings
-        return self._emit("buycover", qty, float(price or self.current_price), reason)  # 构造并提交平空订单 | Build and submit cover order
+        return self._emit("buycover", qty, float(price or self.current_price), reason, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 构造并提交平空订单，透传单笔成本覆盖 | Build and submit cover order with cost overrides
 
     def close_all(self, reason: str = "close_all") -> bool:  # 一键平掉所有持仓 | Close all positions
         """同时平掉多头和空头全部持仓 | Close all long and short positions.

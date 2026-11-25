@@ -76,6 +76,11 @@ class Order:
     # Entry ratio: when >0 the quantity is re-sized at the fill price, so the backtest
     # and the live engine size positions on the same basis (the actual fill price).
     qty_ratio: float = 0.0  # 开仓比例，0 表示使用固定 qty | Entry ratio; 0 means use the fixed qty
+    # 单笔成本覆盖（对比 vnpy 的不足补齐）：None 表示沿用账户级配置。
+    # Per-order cost overrides (gap vs vnpy): None means use the account-level setting.
+    fee_rate_override: float | None = None  # 单笔费率覆盖 | Per-order fee rate override
+    slippage_override: float | None = None  # 单笔滑点覆盖 | Per-order slippage override
+    is_maker: bool = False  # 是否 maker 成交 | Whether this is a maker fill
 
 
 @dataclass  # 可变数据类：成交记录逐笔追加 | Mutable dataclass: trade records are appended one by one
@@ -301,6 +306,29 @@ class TradeAPI:
     def slippage(self) -> float:  # 滑点比例 | Slippage ratio
         """滑点比例（代理账本）| Slippage ratio (ledger proxy)."""
         return self.ledger.slippage  # 读取账本滑点 | Read ledger slippage
+
+    @property  # 只读属性 | Read-only property
+    def total_fee(self) -> float:  # 累计手续费 | Cumulative fees
+        """累计手续费（对比 vnpy：策略可直接读取成本）| Cumulative fees paid so far."""
+        return self.ledger.total_fee  # 读取账本累计手续费 | Read the ledger's cumulative fee
+
+    @property  # 只读属性 | Read-only property
+    def fee_to_equity(self) -> float:  # 手续费占净值比例 | Fee as a share of equity
+        """累计手续费占初始资金的比例，用于评估成本侵蚀 | Fees as a fraction of the initial capital."""
+        base = float(self.ledger.initial_cash or 0.0)  # 以初始资金为基准 | Use the initial capital as the base
+        return (self.ledger.total_fee / base) if base > 0 else 0.0  # 防御除零 | Guard against division by zero
+
+    @property  # 只读属性 | Read-only property
+    def total_slippage_cost(self) -> float:  # 累计滑点成本估算 | Estimated cumulative slippage cost
+        """按成交额估算的累计滑点成本 | Estimated cumulative slippage cost based on traded notional.
+
+        说明 | Notes:
+            滑点已体现在成交价里，账本不单独记录其金额；这里用"累计成交额 × 滑点比例"
+            给出量级估算，便于策略判断成本侵蚀是否可接受。
+            Slippage is baked into fill prices and not tracked as a separate amount; this
+            estimates it as cumulative notional × slippage ratio.
+        """
+        return float(self.ledger.turnover or 0.0) * float(self.ledger.slippage)  # 成交额 × 滑点比例 | Notional × slippage
 
     @property  # 只读属性 | Read-only property
     def halted(self) -> bool:  # 是否已触发回撤熔断 | Whether the drawdown breaker tripped
@@ -586,6 +614,9 @@ class TradeAPI:
         amount: float | None = None,  # 指定数量，None 时按资金比例计算 | Specified quantity, None computes from cash ratio
         ratio: float = 0.95,  # 可用现金买入比例 | Fraction of available cash to spend
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:
         """开多/加多。未指定数量时按可用现金的 ratio 比例买入。| Open/add long. When quantity is unspecified, buy using the ratio of available cash.
 
@@ -634,6 +665,9 @@ class TradeAPI:
                 signal_price=signal_price,  # 信号基准价 | Signal reference price
                 reason=reason,  # 下单原因 | Order reason
                 qty_ratio=ratio if amount is None else 0.0,  # 按比例开仓时记录比例，撮合时按成交价重算 | Record the ratio so the fill re-sizes at the fill price
+                fee_rate_override=fee_rate,  # 单笔费率覆盖 | Per-order fee override
+                slippage_override=slippage,  # 单笔滑点覆盖 | Per-order slippage override
+                is_maker=is_maker,  # maker 成交标记 | Maker fill flag
             )
         )  # 入队结束 | Enqueue done
         return True  # 下单请求被接受 | Order request accepted
@@ -644,6 +678,9 @@ class TradeAPI:
         amount: float | None = None,  # 指定数量，None 时按比例平多 | Specified quantity, None exits long by ratio
         ratio: float = 1.0,  # 平多比例，默认全部 | Fraction of long position to sell, default all
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:
         """平多/减多。默认卖出全部多头持仓。| Close/reduce long. By default sells the entire long position.
 
@@ -677,6 +714,9 @@ class TradeAPI:
         amount: float | None = None,  # 指定数量，None 时按净值比例计算 | Specified quantity, None computes from equity ratio
         ratio: float = 0.5,  # 开空占净值比例，默认 0.5 | Fraction of equity to short, default 0.5
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:
         """开空。未指定数量时按账户净值的 ratio 比例开空。| Open short. When quantity is unspecified, short using the ratio of account equity.
 
@@ -727,6 +767,9 @@ class TradeAPI:
                 signal_price=signal_price,  # 信号基准价 | Signal reference price
                 reason=reason,  # 下单原因 | Order reason
                 qty_ratio=ratio if amount is None else 0.0,  # 按比例开仓时记录比例，撮合时按成交价重算 | Record the ratio so the fill re-sizes at the fill price
+                fee_rate_override=fee_rate,  # 单笔费率覆盖 | Per-order fee override
+                slippage_override=slippage,  # 单笔滑点覆盖 | Per-order slippage override
+                is_maker=is_maker,  # maker 成交标记 | Maker fill flag
             )
         )  # 入队结束 | Enqueue done
         return True  # 下单请求被接受 | Order request accepted
@@ -737,6 +780,9 @@ class TradeAPI:
         amount: float | None = None,  # 指定数量，None 时按比例平空 | Specified quantity, None covers short by ratio
         ratio: float = 1.0,  # 平空比例，默认全部 | Fraction of short position to cover, default all
         reason: str = "",  # 下单原因 | Order reason
+        fee_rate: float | None = None,  # 单笔费率覆盖，None 用账户级 | Per-order fee rate override
+        slippage: float | None = None,  # 单笔滑点覆盖，None 用账户级 | Per-order slippage override
+        is_maker: bool = False,  # 是否 maker 成交（影响双费率）| Whether this is a maker fill
     ) -> bool:
         """平空。默认买入平掉全部空头持仓。| Cover short. By default buys back the entire short position.
 
@@ -876,6 +922,10 @@ class TradeAPI:
                     qty=fill_qty,  # 成交价口径的数量 | Quantity at the fill price
                     signal_price=order.signal_price,  # 信号价格 | Signal price
                     reason=order.reason,  # 下单原因 | Order reason
+                    # 单笔成本覆盖透传（对比 vnpy 的不足补齐）| Forward the per-order cost overrides
+                    fee_rate_override=order.fee_rate_override,  # 单笔费率 | Per-order fee rate
+                    slippage_override=order.slippage_override,  # 单笔滑点 | Per-order slippage
+                    is_maker=order.is_maker,  # maker 标记 | Maker flag
                 ),  # 订单请求构造结束 | End of order request
                 open_price,  # 按开盘价撮合 | Fill at the open
             )  # 撮合结束 | End of fill
