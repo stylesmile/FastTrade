@@ -28,6 +28,7 @@ from typing import Any  # 导入 Any 类型 | Import Any for generic dict/value 
 from app.core.logger import logger  # 导入项目日志器（待补队列丢弃留痕用）| Import the project logger for remainder-drop warnings
 
 from ..strategy.trading_base import apply_slippage as _apply_slippage  # 复用共享滑点定价函数 | Reuse the shared slippage pricing helper
+from .fee_model import FeeSchedule, action_from_reason  # 导入分层费用模型（开/平/平今 + maker/taker）| Import the layered fee model
 from .risk import RiskSettings, gap_fill_price, long_stop_price, short_stop_price  # 导入风控规则 | Import risk rules
 
 # 杠杆取值范围：1 倍等价于现货全额，125 倍是币安 U 本位合约的常见上限
@@ -187,6 +188,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         risk: RiskSettings | None = None,  # 风控配置，None 表示关闭 | Risk settings, None disables risk
         leverage: float = MIN_LEVERAGE,  # 杠杆倍数，默认 1 倍（现货）| Leverage, default 1x (spot)
         maintenance_margin_rate: float = DEFAULT_MAINTENANCE_MARGIN_RATE,  # 维持保证金率 | Maintenance margin rate
+        fee_schedule: "FeeSchedule | None" = None,  # 分层费率表；None 时沿用 fee_rate 标量 | Layered fee schedule; None keeps the scalar rate
     ) -> None:  # 构造器无返回值 | Constructor returns None
         """初始化账本 | Initialize the ledger.
 
@@ -216,6 +218,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         self.realized_pnl = 0.0  # 初始化累计已实现盈亏为 0 | Init cumulative realized PnL to 0
         self.total_fee = 0.0  # 初始化累计手续费为 0 | Init cumulative total fee to 0
         self.turnover = 0.0  # 累计成交额（滑点成本估算用）| Cumulative traded notional
+        self.fee_schedule = fee_schedule  # 分层费率表；None 时用标量 | Layered fee schedule; None falls back to the scalar
         # 风控状态：持仓期极值用于移动止损，净值峰值用于回撤熔断
         # Risk state: holding-period extremes for trailing stops, equity peak for the drawdown breaker.
         self.risk = risk or RiskSettings()  # 保存风控配置，None 时为全关闭 | Store risk config, all disabled when None
@@ -584,8 +587,24 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
 
         notional = qty * price  # 计算成交金额（数量 × 价格）| Compute notional (qty × price)
         if fee_override is None:  # 未提供真实手续费时按费率估算 | Estimate from the rate when no real fee is given
-            effective_fee_rate = self.fee_rate if order.fee_rate_override is None else max(0.0, float(order.fee_rate_override))  # 单笔费率覆盖优先 | Per-order rate override wins
-            fee = notional * effective_fee_rate  # 计算手续费（金额 × 费率）| Compute fee (notional × rate)
+            if order.fee_rate_override is not None:  # 单笔费率覆盖最优先 | Per-order rate override wins first
+                fee = notional * max(0.0, float(order.fee_rate_override))  # 单笔费率 | Per-order rate
+            elif self.fee_schedule is not None:  # 分层费率表（开/平/平今 + maker/taker）| Layered fee schedule
+                action = action_from_reason(
+                    order.reason,
+                    is_buy=is_buy_side,
+                    has_long=self.long_qty > 1e-12,
+                    has_short=self.short_qty > 1e-12,
+                )  # 推断动作分类（结合持仓）| Infer the action class using the position
+                fee = self.fee_schedule.fee(
+                    action=action,
+                    notional=notional,
+                    qty=qty,
+                    is_maker=bool(order.is_maker),
+                    symbol=order.symbol or None,
+                )  # 按分层费率计算 | Compute via the layered schedule
+            else:  # 回退到账户级标量费率（旧行为）| Fall back to the scalar account rate
+                fee = notional * self.fee_rate  # 计算手续费（金额 × 费率）| Compute fee (notional × rate)
         else:  # 提供了交易所回填的真实手续费 | A real exchange fee was provided
             fee = max(0.0, float(fee_override))  # 真实手续费不允许为负 | Real fees cannot be negative
         pnl: float | None = None  # 初始化盈亏为 None，仅平仓时赋值 | Init PnL to None, set only on closing

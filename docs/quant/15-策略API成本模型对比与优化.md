@@ -78,9 +78,38 @@ FeeSchedule(open=FeeRate(...), close=FeeRate(...), close_today=FeeRate(...), by_
 - **maker/taker** 双费率（`maker_rate` 缺省时回退 `rate`）
 - **按手固定费用**（`per_unit`）+ 比例费率可叠加
 - **按交易对覆盖**（`by_symbol`，key 自动归一化大小写与分隔符）
-- `action_from_reason()` 从 `OrderRequest.reason` 自动推断动作分类
+- `action_from_reason()` 从 `OrderRequest.reason` + 当前持仓自动推断动作分类
 
-**关键设计**：默认 `FeeSchedule()` 全 0，与旧行为等价，接入后不改变既有回测结果。
+**关键设计**：默认 `FeeSchedule()` 全 0；**不声明费率表时完全沿用旧的标量费率**，
+因此接入后不改变任何既有回测结果。
+
+### 3.1.1 已接入账本主路径（自动生效）
+
+费率表不是"手动调用的工具函数"，而是已接入 `AccountLedger`：
+
+```python
+AccountLedger(..., fee_schedule=FeeSchedule(...))
+```
+
+`execute()` 的计费优先级为：
+
+1. `fee_override`（交易所回填的真实手续费）
+2. `order.fee_rate_override`（单笔覆盖）
+3. `ledger.fee_schedule`（**分层费率表**，按动作/maker/品种自动选费率）
+4. `ledger.fee_rate`（标量兜底，旧行为）
+
+**策略只需声明类属性即可让回测使用分层费率**：
+
+```python
+class MyFuturesStrategy(Strategy):
+    fee_schedule = FeeSchedule(
+        open=FeeRate(rate=0.0001, per_unit=3.0),
+        close=FeeRate(rate=0.0001, per_unit=3.0),
+        close_today=FeeRate(rate=0.0, per_unit=3.0),
+    )
+```
+
+回测引擎（`backtest/engine.py`）会自动读取 `strategy_cls.fee_schedule` 并传入账本。
 
 ### 3.2 单笔成本覆盖（补 G4 的单笔维度）
 
@@ -177,10 +206,12 @@ class MyStrategy(Strategy):
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
 | `test_quant_fee_model.py` | 13 | 开/平/平今、maker/taker、按手费、按品种、默认等价、动作推断 |
+| `test_quant_fee_schedule_integration.py` | 7 | 费率表接入账本：开/平/平今/maker/按品种/单笔优先级/标量兜底 |
+| `test_quant_fee_schedule_backtest.py` | 3 | 策略声明费率表 → 回测端到端生效 |
 | `test_quant_per_order_cost.py` | 6 | 单笔费率/滑点覆盖、0 值语义、负值钳制、回测透传 |
 | `test_quant_strategy_cost_stats.py` | 6 | 策略可读费率、累计手续费、成交额、滑点成本、占比 |
 
-全量回归：**140 个测试通过**（含既有 parity 测试，无回归）。
+全量回归：**150 个测试通过**（含既有 parity 测试，无回归）。
 
 ---
 
@@ -188,10 +219,12 @@ class MyStrategy(Strategy):
 
 | 项 | 理由 |
 | --- | --- |
-| 把 `FeeSchedule` 接入 `AccountLedger.execute()` 主路径 | 需要改账本签名并调整回测/模拟/实盘三处调用，影响面大；本次先提供模型 + 单笔覆盖，账户级仍用标量，保证零回归 |
 | 阶梯费率/VIP 等级 | 需要账户等级数据源，且属平台侧配置，不适合放在策略成本模型里 |
 | 资金费率数据源对接 | 已在 `funding.py` 提供结算算法，费率由调用方传入（避免改变历史回测可复现性） |
 | vnpy 源码级核对 | 本机无 vnpy 源码且无法联网；如需源码级结论，需提供源码路径 |
+
+> 注：`FeeSchedule` **已接入** `AccountLedger` 主路径与回测引擎，策略声明类属性即自动生效；
+> 不声明时沿用标量费率，零回归。
 
 ---
 

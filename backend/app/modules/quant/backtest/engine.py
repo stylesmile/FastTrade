@@ -248,6 +248,7 @@ def run_backtest(
         risk=RiskSettings.from_strategy(strategy_cls),  # 从策略类读取风控配置，与实盘同一份 | Read risk config from the strategy class, shared with live
         allow_add=bool(getattr(strategy_cls, "allow_position_add", False)),  # 是否允许重复开仓 | Whether pyramiding is allowed
         leverage=leverage,  # 杠杆倍数 | Leverage
+        fee_schedule=getattr(strategy_cls, "fee_schedule", None),  # 策略可声明分层费率表 | Strategy may declare a layered fee schedule
     )  # TradeAPI 创建结束 | End of TradeAPI creation
     api.min_notional = max(0.0, float(min_notional or 0.0))  # 注入交易所最小名义金额 | Inject the venue minimum notional
     strategy = strategy_cls()  # 实例化用户策略 | Instantiate the user strategy

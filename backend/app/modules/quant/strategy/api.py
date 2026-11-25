@@ -224,6 +224,7 @@ class TradeAPI:
         risk: RiskSettings | None = None,  # 风控配置 | Risk settings
         allow_add: bool = False,  # 是否允许重复开仓加仓 | Whether repeated entries are allowed
         leverage: float = 1.0,  # 杠杆倍数，1 表示现货全额，>1 表示合约保证金 | Leverage; 1 is spot, >1 is margin
+        fee_schedule: Any | None = None,  # 分层费率表（开/平/平今 + maker/taker）| Layered fee schedule
     ) -> None:
         """初始化账户 | Initialize the account.
 
@@ -254,7 +255,7 @@ class TradeAPI:
         self.entries_blocked = False  # 禁止开仓标志 | Entries-blocked flag
         # 统一账本：现金/持仓/成本/盈亏/风控/杠杆状态全部由它维护
         # Shared ledger owning cash, positions, cost, PnL, risk state and leverage.
-        self.ledger = AccountLedger(initial_cash, fee_rate=fee_rate, slippage=slippage, risk=risk, leverage=leverage)  # 构造统一账本 | Build the shared ledger
+        self.ledger = AccountLedger(initial_cash, fee_rate=fee_rate, slippage=slippage, risk=risk, leverage=leverage, fee_schedule=fee_schedule)  # 构造统一账本 | Build the shared ledger
 
         self.trades: list[Trade] = []  # 成交记录列表 | List of filled trades
         self.logs: list[str] = []  # 策略日志列表 | List of strategy log messages

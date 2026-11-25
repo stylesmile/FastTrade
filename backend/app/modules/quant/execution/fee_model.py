@@ -136,16 +136,19 @@ class FeeSchedule:
         return self.for_symbol(symbol).rate_for(action).fee(notional=notional, qty=qty, is_maker=is_maker)
 
 
-def action_from_reason(reason: str, *, is_buy: bool) -> FeeAction:
-    """从下单原因推断动作分类。
+def action_from_reason(reason: str, *, is_buy: bool, has_long: bool = False, has_short: bool = False) -> FeeAction:
+    """从下单原因与当前持仓推断动作分类。
 
     目的 | Purpose:
         `OrderRequest.reason` 已携带 ``entry_long``/``entry_short``/``exit_long``/``exit_short``
-        等语义，据此区分开仓与平仓；无法判断时按开仓处理（保守：多数品种开仓费率不低于平仓）。
+        等语义，据此区分开仓与平仓。但策略可能不传 reason（默认空串），此时需要结合
+        当前持仓判断：卖出且有持仓 → 平仓；买入且有空头 → 平仓。否则按开仓处理。
 
     参数:
         reason: 下单原因字符串。
         is_buy: 是否买入方向（buy/buycover）。
+        has_long: 当前是否持有多头。
+        has_short: 当前是否持有空头。
 
     返回:
         FeeAction: 动作分类。
@@ -157,5 +160,11 @@ def action_from_reason(reason: str, *, is_buy: bool) -> FeeAction:
         return "close"
     if "entry" in text or "open" in text or "开" in text:
         return "open"
-    # 无法判断：买入可能是开多或平空，卖出可能是开空或平多；按开仓处理
+    # reason 缺失时按持仓推断：卖出且有持多 → 平仓；买入且有持空 → 平仓
+    # When the reason is absent, infer from the position: selling against a long (or buying
+    # against a short) is a close; otherwise it opens a position.
+    if not is_buy and has_long:
+        return "close"
+    if is_buy and has_short:
+        return "close"
     return "open"
