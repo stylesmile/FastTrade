@@ -9,10 +9,13 @@
       title="模拟盘持仓说明"
       description="本页展示的是币安 demo 账户（demo-api.binance.com）的真实持仓快照，需要配置 demo 环境密钥。模拟盘策略使用的是本地虚拟账本，其持仓请在「模拟盘」实例详情的「多头 / 空头」中查看。两者数据来源不同，不代表同一账户。"
     />
+    <!-- 审计 U7：策略虚拟账本持仓（本地撮合），与下方 demo 交易所账户快照并列，明确区分两个数据源 -->
+    <PaperStrategyPositionPanel />
     <ExchangePositionPanel env="paper" api-path="/quant" label="模拟盘" />
   </div>
 </template>
 
 <script setup lang="ts">
 import ExchangePositionPanel from "../components/ExchangePositionPanel.vue";
+import PaperStrategyPositionPanel from "../components/PaperStrategyPositionPanel.vue";
 </script>
