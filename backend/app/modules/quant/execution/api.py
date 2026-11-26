@@ -418,8 +418,18 @@ class StrategyAPI:
         # 避免把用户在同一交易对下手动挂的保护性止损/限价单当成孤儿单撤掉。
         # A uniform "ft" prefix (audit M4) lets reconciliation tell our own orders apart from a
         # user's manual protective orders on the same symbol.
-        base = f"ft-{getattr(self, 'symbol', '') or 'sym'}-{raw_ts or 'na'}-{side}-{self._seq}"  # 组装可读订单号 | Assemble a readable order id
-        return base[:36]  # 截断到币安长度上限 | Truncate to the Binance limit
+        # 先组装完整 ID，再在 36 字符上限内截断（审计 #15）：
+        # 必须保留 ft- 前缀（对账识别本系统订单）和尾部 -{seq}（同 bar 多笔唯一），
+        # 只截断中间的 symbol/时间戳。此前直接 base[:36] 会把序号截掉，
+        # 长 symbol（1000SHIBUSDT）+ 毫秒时间戳下同一 bar 多笔订单共用同一 ID。
+        symbol = str(getattr(self, "symbol", "") or "sym")  # 交易对 | Symbol
+        suffix = f"-{side}-{self._seq}"  # 尾部方向+序号（不可截断）| Side+seq suffix (must keep)
+        prefix = "ft-"  # 系统前缀（不可截断）| System prefix (must keep)
+        budget = 36 - len(prefix) - len(suffix)  # 中间可用长度 | Middle budget
+        if budget <= 0:  # 极端情况下连前缀+后缀都超限 | Extreme overflow
+            return f"{prefix}{self._seq}"[:36]  # 退化为前缀+序号 | Degrade to prefix+seq
+        middle = f"{symbol}-{raw_ts or 'na'}"[:budget]  # 截断中间部分 | Truncate middle
+        return f"{prefix}{middle}{suffix}"  # 前缀+中间+后缀 | Prefix + middle + suffix
 
     def buy(  # 开多/加多 | Open/increase long
         self,  # 实例自身引用 | Instance reference
