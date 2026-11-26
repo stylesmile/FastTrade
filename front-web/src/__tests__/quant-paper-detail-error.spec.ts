@@ -2,7 +2,7 @@
  * 实例详情请求失败时的健壮性回归：点击「详情」后若 detail 接口失败，
  * 必须给出明确错误反馈，而不是静默无反应（用户反馈「点击详情没反应」）。
  */
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { ElMessage } from "element-plus";
@@ -84,6 +84,12 @@ vi.mock("@api/module_quant/backtest.ts", () => ({
 }));
 
 describe("实例详情 — 请求失败", () => {
+  // 详情状态会按 mode 存入 sessionStorage（U10）；每个用例前清理，避免跨用例自动恢复详情
+  // 导致额外的 detail 请求，保证「点击一次只请求一次」的断言成立。
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
   it("点击详情后应滚动定位到详情区域，让用户立即看到反馈", async () => {
     detailMock.mockClear();
     // 成功返回详情，详情卡片才会渲染并可滚动定位

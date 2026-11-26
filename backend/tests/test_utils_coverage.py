@@ -18,7 +18,7 @@ def test_banner_reads_file_and_missing(monkeypatch: pytest.MonkeyPatch, tmp_path
     p = tmp_path / "banner.txt"
     p.write_text("FastTrade", encoding="utf-8")
     monkeypatch.setattr(banner_mod, "BANNER_FILE", p)
-    assert banner_mod.worship() == "fasttrade"
+    assert banner_mod.worship() == "FastTrade"
     monkeypatch.setattr(banner_mod, "BANNER_FILE", tmp_path / "missing.txt")
     assert banner_mod.worship() == ""
 

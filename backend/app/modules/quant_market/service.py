@@ -265,6 +265,10 @@ async def create_backtest(
             fee_rate=params.fee_rate,
             slippage=params.slippage,
         )
+    except CustomException:
+        # 业务异常（如行情文件不合法）原样透传，不能被下面的宽泛分支二次包装，
+        # 否则错误码与语义会被反转（AST 护栏：宽泛 except 转换异常必须前置守卫）。
+        raise  # 业务异常原样上抛 | Re-raise business exceptions unchanged
     except Exception as exc:  # noqa: BLE001 - 失败也要落库
         obj.status = 2
         obj.error = str(exc)

@@ -455,7 +455,11 @@ class UploadUtil:
                 logger.error(f"检测到路径穿越攻击，目标路径: {filepath}")
                 raise CustomException(msg="非法的文件路径")
 
-            file_url = urljoin(base_url, str(filepath))
+            # 用相对上传根目录的 POSIX 路径拼 URL：Windows 下 filepath 是
+            # "D:\\...\\upload\\file\\..." 这样的绝对路径，abs 直接 urljoin 会原样返回本地路径，
+            # 前端拿到的是磁盘路径而非可访问 URL（test_upload_file_success 覆盖）。
+            relative = filepath.resolve().relative_to(settings.UPLOAD_FILE_PATH.resolve()).as_posix()  # 相对根目录的 POSIX 路径 | POSIX relative path
+            file_url = urljoin(base_url.rstrip("/") + "/", relative)  # 拼成可访问 URL | Build an accessible URL
 
             chunk_size = 8 * 1024 * 1024
             async with aiofiles.open(filepath, "wb") as f:
