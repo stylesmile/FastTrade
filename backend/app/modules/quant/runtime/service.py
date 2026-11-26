@@ -1089,7 +1089,8 @@ async def _run_strategy_tick_impl(
                         account_qty=account_qty,
                         allocated_qty=account_qty + siblings,  # 本实例 + 其它实例 | This instance plus siblings
                         tolerance=1e-8,
-                    )
+                    ),
+                    block_over_allocation=True,  # 共享账户双计数必须拦截（L7）| Block double-counting
                 )
             if not is_entry_allowed(evaluation):  # 归属不明 | Ownership unclear
                 entries_blocked = True  # 禁止开仓，平仓照常 | Block entries, allow exits

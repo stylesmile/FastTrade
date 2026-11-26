@@ -48,7 +48,12 @@ class OwnershipEvaluation:
     reason: str
 
 
-def evaluate_ownership(snapshot: OwnershipSnapshot, *, max_unknown_ratio: float = 0.05) -> OwnershipEvaluation:
+def evaluate_ownership(
+    snapshot: OwnershipSnapshot,
+    *,
+    max_unknown_ratio: float = 0.05,
+    block_over_allocation: bool = False,
+) -> OwnershipEvaluation:
     """计算未知差额并给出开仓拦截建议。
 
     公式：``未知差额 = 账户真实仓位 - 策略分配 - 用户保护``。
@@ -58,6 +63,9 @@ def evaluate_ownership(snapshot: OwnershipSnapshot, *, max_unknown_ratio: float 
     参数:
         snapshot: 归属快照。
         max_unknown_ratio: 允许的最大未知仓位占比（默认 5%）。
+        block_over_allocation: 为 True 时，显著超额分配（分配 > 账户，共享账户双计数）
+            判定为 BLOCK；默认 False 保持历史语义（视为快照滞后，允许退出类操作）。
+            共享账户场景由 runtime/service.py 显式开启。
 
     返回:
         OwnershipEvaluation: 含未知差额、ALLOW/BLOCK 判定与原因。
@@ -81,7 +89,7 @@ def evaluate_ownership(snapshot: OwnershipSnapshot, *, max_unknown_ratio: float 
     #   此时 A 的止损会平掉 B 的仓，必须 BLOCK 开仓并告警。
     if unknown < 0:
         over_threshold = max(tolerance, account * max_unknown_ratio)
-        if abs(unknown) > over_threshold:
+        if block_over_allocation and abs(unknown) > over_threshold:
             return OwnershipEvaluation(
                 unknown_qty=unknown,
                 decision="BLOCK",

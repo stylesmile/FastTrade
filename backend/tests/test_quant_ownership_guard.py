@@ -15,7 +15,10 @@ def test_severe_over_allocation_blocks() -> None:
     # 账户真实 10，两个实例各记 10 → 分配合计 20，unknown=-10
     from app.modules.quant.execution.ownership import OwnershipSnapshot
 
-    evaluation = evaluate_ownership(OwnershipSnapshot(account_qty=10.0, allocated_qty=20.0, tolerance=1e-8))
+    evaluation = evaluate_ownership(
+        OwnershipSnapshot(account_qty=10.0, allocated_qty=20.0, tolerance=1e-8),
+        block_over_allocation=True,  # 共享账户场景显式开启
+    )
     assert evaluation.unknown_qty < 0
     assert evaluation.decision == "BLOCK", "显著超额分配说明共享账户双计数，必须拦截开仓"
 
