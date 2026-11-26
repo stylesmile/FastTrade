@@ -183,6 +183,14 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
         obj = await _get_key(db, market, key_id)  # 取行（不存在抛业务异常）| Fetch, raises when missing
         if not obj.api_key or not obj.api_secret:  # 密钥不完整 | Incomplete credential
             raise CustomException(msg="该密钥未配置 API Key/Secret，无法拉取持仓")  # 报错 | Raise
+        # 显式密钥的 env 必须与请求环境一致（审计 U4）：否则实盘密钥会被发往 demo 主机、
+        # 或 demo 密钥被用来查真实账户，导致快照与所选环境不符、甚至泄露真实持仓。
+        # 兼容老数据：env 为默认 paper 但 extra_config.env 明确标注时，以标注为准。
+        # An explicitly picked key must match the requested env; legacy rows typed only via
+        # extra_config.env are honoured so the strict check does not break historical data.
+        key_env = (obj.extra_config or {}).get("env") or obj.env  # 生效环境：旧约定优先 | Effective env: legacy hint first
+        if key_env != env:  # 环境不一致 | Env mismatch
+            raise CustomException(msg=f"密钥 env={key_env} 与请求环境 {env} 不一致，请选用对应环境的密钥")  # 拒绝跨环境使用 | Refuse cross-env use
         return obj  # 返回 | Return
     rows = (
         await db.execute(

@@ -88,7 +88,8 @@ def test_paper_positions_use_demo_host(test_client, auth_headers, monkeypatch) -
 def test_live_positions_use_api_host(test_client, auth_headers, monkeypatch) -> None:
     """实盘持仓必须调用 api.binance.com，不得打到 demo。"""
     name = _unique("key")
-    created = _create_key(test_client, auth_headers, name)
+    # 显式指定密钥时 env 必须匹配：这里创建 live 密钥才能请求 live 环境（审计 U4）
+    created = _create_key(test_client, auth_headers, name, env="live")
     captured: dict = {}
     _install_fetch(monkeypatch, captured, _CANNED)
     try:
@@ -213,6 +214,35 @@ def test_futures_denial_degrades_to_empty_positions() -> None:
     assert data["balances"], "余额必须保留"
     assert data["positions"] == []
     assert any("合约" in item for item in data["warnings"])
+
+
+def test_explicit_key_env_must_match_request(test_client, auth_headers, monkeypatch) -> None:
+    """显式指定的密钥 env 必须与请求环境一致，禁止用实盘密钥查 demo 账户（审计 U4）。"""
+    name = _unique("key")
+    # 创建一把明确的 live 密钥，但请求 paper 环境并显式指定它
+    created = _data(
+        test_client.post(
+            "/quant/keys",
+            json={
+                "name": name,
+                "broker": "binance",
+                "api_key": "KEY_PLAIN_123",
+                "api_secret": "SECRET_PLAIN_456",
+                "status": 1,
+                "env": "live",
+            },
+            headers=auth_headers,
+        )
+    )
+    captured: dict = {}
+    _install_fetch(monkeypatch, captured, _CANNED)
+    try:
+        resp = test_client.get(f"/quant/exchange-positions?env=paper&key_id={created['id']}", headers=auth_headers)
+        assert resp.status_code == 400, resp.text
+        assert "env" in resp.json().get("message", "") or "环境" in str(resp.json())
+        assert not captured, "env 不匹配时不得发起任何交易所请求"
+    finally:
+        test_client.delete(f"/quant/keys/{created['id']}", headers=auth_headers)
 
 
 def test_unknown_env_is_rejected(test_client, auth_headers) -> None:

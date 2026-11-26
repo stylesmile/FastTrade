@@ -74,8 +74,10 @@ def test_live_executor_dry_run_uses_local_ledger() -> None:
     """实盘 dry_run 不下真实单，仅本地撮合。"""
     ledger = _make_ledger()
     executor = LiveExecutor(ledger, dry_run=True)
+    # 显式给出充足盘口：无盘口时开仓单会保守地留待下个 tick（审计 P2），
+    # 本用例只验证"dry_run 走本地账本"，故提供一个不限制成交的盘口。
     fill = __import__("asyncio").run(
-        executor.execute(OrderRequest(side="buy", qty=1, signal_price=100), 100)
+        executor.execute(OrderRequest(side="buy", qty=1, signal_price=100), 100, depth=(1000.0, 1000.0))
     )
     assert fill is not None and ledger.long_qty == 1
 

@@ -329,9 +329,28 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     #    the full bar range and does trigger). The cost is up to one bar of detection lag,
     #    but breaches are never skipped.
     risk_bar = signal_window[-1]  # 最近一根已收盘 K 线（区间完整）| The latest closed bar with a complete range
-    ledger.mark(risk_bar.close, low=risk_bar.low, high=risk_bar.high, update_equity_peak=not risk_only)  # 更新风控状态（心跳不抬净值峰值）| Update risk state; heartbeats leave the equity peak alone
+    ledger.mark(  # 更新风控状态 | Update risk state
+        risk_bar.close,  # 收盘价 | Close price
+        low=risk_bar.low,  # 最低价 | Bar low
+        high=risk_bar.high,  # 最高价 | Bar high
+        update_equity_peak=not risk_only,  # 心跳不抬净值峰值 | Heartbeats leave the equity peak alone
+        update_extremes=not risk_only,  # 心跳不更新移动止损极值，避免 1m 插针（审计 B4）| Heartbeats skip trailing extremes
+    )
     fills: list[Fill] = []  # 初始化成交记录列表 | Init fill record list
     unfilled: list[dict[str, Any]] = []  # 深度不足未成交明细 | Unfilled-by-depth details
+
+    def _track_remainder(order: OrderRequest) -> None:
+        """登记待补单，并把因队列满被丢弃的量写入 unfilled（审计 B8）。
+
+        参数 | Parameters:
+        - order (OrderRequest): 待补订单 | Remainder order to enqueue.
+        """
+        dropped = ledger.add_remainder(order)  # 登记并返回被丢弃的订单 | Enqueue, get dropped ones
+        for dropped_order in dropped:  # 逐笔记录丢弃量 | Report each dropped order
+            unfilled.append(
+                {"side": dropped_order.side, "qty": round(float(dropped_order.qty), 8), "reason": "remainder_dropped"}
+            )
+
     # 本次风控新产生的补单先放本地：同一份静态盘口已经用于止损主单，若立刻再登记到全局队列，
     # 本次 tick 的补成交会把"同一档流动性"重复用一次，凭空虚增成交量。
     # Risk remainders stay local for now: the same static book snapshot already capped the main stop,
@@ -388,7 +407,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     # 3.5) Intra-bar risk check: risk only, no strategy, return immediately.
     if risk_only:  # 调度器在 1 分钟收盘时调用 | Called by the scheduler on every 1m close
         for pending_carry in risk_carries:  # 心跳只登记剩余量，不开新仓 | Heartbeats only queue remainders, never open positions
-            ledger.add_remainder(pending_carry)  # 交回队列，下次完整 tick 继续平 | Hand back for the next full tick
+            _track_remainder(pending_carry)  # 交回队列，下次完整 tick 继续平 | Hand back for the next full tick
         return TickResult(  # 构造风控结果 | Build the risk-only result
             mode=mode_value,  # 运行模式 | Run mode
             symbol=symbol,  # 原始交易对 | Original symbol
@@ -418,17 +437,17 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
                 carry_fill = await executor.execute(carry, price, depth)  # 按本次价格重试 | Retry at this tick's price
             except Exception as exc:  # noqa: BLE001 - 补成交异常只记录 | Log retry errors only
                 logger.warning(f"补成交失败({carry.side})：{type(exc).__name__}: {exc}")  # 记录补成交异常 | Log the retry error
-                ledger.add_remainder(carry)  # 异常时保留，不能把剩余量丢掉 | Keep it: an exception must not drop the remainder
+                _track_remainder(carry)  # 异常时保留，不能把剩余量丢掉 | Keep it: an exception must not drop the remainder
                 continue  # 跳过该笔 | Skip this one
             if carry_fill is not None:  # 成交则记入本 tick | Book it when filled
                 fills.append(carry_fill)  # 追加成交 | Append the fill
                 carry_short = float(carry.qty) - float(carry_fill.qty)  # 仍被深度截断的部分 | What depth still truncated
                 if carry_short > 1e-12:  # 部分成交时保留剩余 | Keep the rest on partial fills
-                    ledger.add_remainder(_replace_qty(carry, carry_short))  # 重新入队，下个 tick 再来 | Requeue for the next tick
+                    _track_remainder(_replace_qty(carry, carry_short))  # 重新入队，下个 tick 再来 | Requeue for the next tick
             else:  # 仍然无法成交：放弃，避免无限重试 | Still unfillable: drop it instead of retrying forever
                 unfilled.append({"side": carry.side, "qty": round(float(carry.qty), 8), "reason": "depth_retry_failed"})  # 记录放弃原因 | Record why it was dropped
     for pending_carry in risk_carries:  # 本次风控的剩余量在补成交之后再入队 | Queue this tick's exit remainders after the retry
-        ledger.add_remainder(pending_carry)  # 下一个 tick 继续平 | Continue exiting next tick
+        _track_remainder(pending_carry)  # 下一个 tick 继续平 | Continue exiting next tick
 
     # 4) 构造统一策略接口（绑定"已收盘"窗口与当前成交价）
     # 4) Build the unified strategy API bound to the closed window and the fill price.
@@ -550,7 +569,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
                 # Paper keeps the remainder for the next tick; live never re-sends a market order, so
                 # it is only recorded.
                 if mode_value == RunMode.PAPER.value:  # 仅模拟盘补成交 | Paper only
-                    ledger.add_remainder(  # 登记待补订单 | Register the remainder
+                    _track_remainder(  # 登记待补订单，队列满丢弃时写入 unfilled | Register, report drops via unfilled
                         OrderRequest(  # 以差额数量构造剩余订单 | Build the remainder order
                             side=order.side,  # 方向 | Side
                             qty=depth_short,  # 差额数量 | Shortfall quantity
@@ -1106,7 +1125,15 @@ def _replace_qty(order: OrderRequest, qty: float) -> OrderRequest:  # 用新数�
         reason=order.reason,  # 原因 | Reason
         symbol=order.symbol,  # 交易对 | Symbol
         client_order_id=order.client_order_id,  # 订单号 | Order id
+        exchange_order_id=order.exchange_order_id,  # 交易所单号 | Exchange order id
         qty_ratio=order.qty_ratio,  # 保留开仓比例，避免下游再算时丢失口径 | Keep the entry ratio
+        # 单笔成本与 maker 标记必须随数量裁剪透传，否则策略指定的费率/滑点
+        # 在模拟盘/实盘路径被清空，三模式成本口径不一致（审计 B3）。
+        # Per-order cost/maker flags must survive qty replacement or the strategy's
+        # fee/slippage overrides are silently dropped (audit B3).
+        fee_rate_override=order.fee_rate_override,  # 单笔费率覆盖 | Per-order fee override
+        slippage_override=order.slippage_override,  # 单笔滑点覆盖 | Per-order slippage override
+        is_maker=order.is_maker,  # maker 成交标记 | Maker flag
     )
 
 

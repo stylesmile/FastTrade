@@ -440,7 +440,9 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             slippage=slippage,  # 设置滑点比例 | Set slippage ratio
             risk=risk,  # 注入风控配置 | Inject risk settings
             leverage=normalize_leverage(leverage if leverage is not None else data.get("leverage")),  # 杠杆：参数优先，其次快照 | Leverage: argument first, then snapshot
-            maintenance_margin_rate=float(data.get("maintenance_margin_rate") or DEFAULT_MAINTENANCE_MARGIN_RATE),  # 维持保证金率 | Maintenance margin rate
+            # 用显式 None 判断，不能 `or`：用户设 0 表示关闭强平保护，是合法值（审计 B5）
+            # Check None explicitly, not `or`: a configured 0 disables liquidation and is valid.
+            maintenance_margin_rate=float(data["maintenance_margin_rate"]) if data.get("maintenance_margin_rate") is not None else DEFAULT_MAINTENANCE_MARGIN_RATE,  # 维持保证金率，缺失回退默认 | Maintenance margin rate, default when missing
             fee_schedule=fee_schedule,  # 分层费率表（可选）| Layered fee schedule (optional)
         )
         ledger.cash = float(data.get("cash", ledger.cash))  # 恢复当前现金，缺失保留现值 | Restore cash, keep default
@@ -466,14 +468,22 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
                 reason=str(item.get("reason") or ""),  # 下单原因 | Order reason
                 symbol=str(item.get("symbol") or ""),  # 交易对 | Symbol
                 client_order_id=str(item.get("client_order_id") or ""),  # 幂等订单号 | Client order id
+                exchange_order_id=str(item.get("exchange_order_id") or ""),  # 交易所订单号 | Exchange order id
                 qty_ratio=float(item.get("qty_ratio") or 0.0),  # 开仓比例 | Entry ratio
+                # 单笔成本与 maker 标记必须随快照恢复，否则补成交按 taker 费率计费，
+                # 三模式成本口径不一致（审计 B3）。
+                # Per-order cost/maker fields must survive the snapshot, otherwise retries bill
+                # the taker rate and the three modes diverge (audit B3).
+                fee_rate_override=item.get("fee_rate_override"),  # 单笔费率覆盖 | Per-order fee override
+                slippage_override=item.get("slippage_override"),  # 单笔滑点覆盖 | Per-order slippage override
+                is_maker=bool(item.get("is_maker", False)),  # maker 成交标记 | Maker flag
             )
             for item in (data.get("remainders") or [])
             if isinstance(item, dict)
         ]
         return ledger  # 返回恢复后的账本实例 | Return the restored ledger
 
-    def add_remainder(self, order: OrderRequest) -> None:  # 登记一笔待补成交订单 | Register an unfilled remainder
+    def add_remainder(self, order: OrderRequest) -> list[OrderRequest]:  # 登记一笔待补成交订单 | Register an unfilled remainder
         """登记因盘口深度不足而未成交的剩余订单，供下一个 tick 继续撮合。
 
         目的 | Purpose:
@@ -487,10 +497,13 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             order (OrderRequest): 剩余未成交的订单（数量为差额）| The unfilled remainder order.
 
         返回 | Returns:
-            None: 无返回值 | No return value.
+            list[OrderRequest]: 因队列已满被丢弃的订单列表（空表示未丢弃）。调用方据此
+            把"少成交"写入 unfilled，让页面可见（审计 B8）。
+            | Orders dropped because the queue was full (empty when none); callers surface
+            them through unfilled so the UI can show the shortfall (audit B8).
         """
         if order.qty <= 1e-12:  # 剩余量过小没有重试价值 | Too small to be worth retrying
-            return  # 直接忽略 | Ignore it
+            return []  # 直接忽略 | Ignore it
         self.remainders.append(order)  # 追加到待补队列 | Append to the retry queue
         # 队列上限保护：极端行情下深度长期不足时避免无限堆积，只保留最近的若干笔。
         # 丢弃时必须留痕（审计 P3）：静默丢弃会让"少成交"再次变得不可归因，
@@ -504,6 +517,8 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
                 f"待补成交队列已满，丢弃 {len(dropped)} 笔最旧剩余量（合计 {sum(float(o.qty) for o in dropped):.8g}），"
                 "模拟盘可能出现系统性少成交"
             )  # 记录丢弃原因 | Log why they were dropped
+            return dropped  # 返回被丢弃的订单，供上层写入 unfilled | Return dropped orders for the caller to report
+        return []  # 未超上限时无丢弃 | No drops when under the limit
 
     def take_remainders(self) -> list[OrderRequest]:  # 取出并清空待补订单 | Drain the remainder queue
         """取出待补成交订单并清空队列（由下一次 tick 调用）| Drain remainders for the next tick.
@@ -682,6 +697,10 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         low: float | None = None,  # 本根最低价（回测用）| Bar low (backtest)
         high: float | None = None,  # 本根最高价（回测用）| Bar high (backtest)
         update_equity_peak: bool = True,  # 是否更新净值峰值 | Whether to lift the equity peak
+        update_extremes: bool = True,  # 是否更新持仓期极值；盘中风控心跳应传 False，避免 1m 插针
+        # 推高 long_peak / 压低 short_trough 造成移动止损提前触发（审计 B4）
+        # | Whether to update holding extremes; intra-bar heartbeats pass False so a 1m wick
+        # cannot move the trailing-stop peak/trough (audit B4)
     ) -> None:  # 无返回值 | No return value
         """用最新行情更新移动止损极值与净值峰值 | Update trailing extremes and the equity peak with the latest price.
 
@@ -706,10 +725,11 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             return  # 直接返回 | Return early
         low_px = low if low and low > 0 else price  # 取有效最低价 | Resolve a valid low
         high_px = high if high and high > 0 else price  # 取有效最高价 | Resolve a valid high
-        if self.long_qty > 0:  # 持有多头时维护最高价 | Track the peak while long
-            self.long_peak = max(self.long_peak, high_px) if self.long_peak > 0 else high_px  # 扩展多头峰值 | Extend the long peak
-        if self.short_qty > 0:  # 持有空头时维护最低价 | Track the trough while short
-            self.short_trough = min(self.short_trough, low_px) if self.short_trough > 0 else low_px  # 扩展空头低点 | Extend the short trough
+        if update_extremes:  # 持仓期极值按信号周期口径更新；心跳不更新（审计 B4）| Extremes follow the signal period; heartbeats skip them
+            if self.long_qty > 0:  # 持有多头时维护最高价 | Track the peak while long
+                self.long_peak = max(self.long_peak, high_px) if self.long_peak > 0 else high_px  # 扩展多头峰值 | Extend the long peak
+            if self.short_qty > 0:  # 持有空头时维护最低价 | Track the trough while short
+                self.short_trough = min(self.short_trough, low_px) if self.short_trough > 0 else low_px  # 扩展空头低点 | Extend the short trough
         if update_equity_peak:  # 净值峰值按信号周期口径更新 | The equity peak follows the signal period
             self.peak_equity = max(self.peak_equity, self.equity_at(price))  # 更新净值峰值 | Update the equity peak
 

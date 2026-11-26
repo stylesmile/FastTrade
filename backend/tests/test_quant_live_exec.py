@@ -121,6 +121,8 @@ class _Row:  # 假的实例行 | Fake instance row
         """
         self.id = 1  # 主键 | Primary key
         self.last_tick_time = last_tick_time  # 上次 tick | Last tick time
+        # 手动 force tick 用该列做短占位（审计 M16），fixture 必须提供 | Manual force ticks reuse this column as a short-lived claim
+        self.last_risk_time: datetime | None = None  # 风控/手动占位 | Risk and manual claim
         self.is_deleted = deleted  # 删除标记 | Deleted flag
         self.interval = interval  # 周期 | Interval
 

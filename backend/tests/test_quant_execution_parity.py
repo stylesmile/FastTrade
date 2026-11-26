@@ -502,7 +502,7 @@ def test_risk_heartbeat_does_not_raise_equity_peak(monkeypatch: pytest.MonkeyPat
         )
     )
     assert ledger.peak_equity == pytest.approx(10000.0), "心跳不得抬高净值峰值 | A heartbeat must not lift the peak"
-    assert ledger.long_peak == pytest.approx(200.0 * 1.02), "移动止损极值仍应更新 | Trailing extremes still update"
+    assert ledger.long_peak == pytest.approx(100.0), "心跳不得更新移动止损极值：1m 插针不应推高 long_peak（审计 B4）| Heartbeats must not move trailing extremes"
     asyncio.run(  # 信号周期 tick | A signal-period tick
         run_tick(  # 统一运行时 | Unified runtime
             mode="paper",  # 模拟盘 | Paper mode
