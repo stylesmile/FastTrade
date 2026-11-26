@@ -27,7 +27,7 @@ from typing import Any  # 导入 Any 类型 | Import Any type for loosely-typed 
 from ..execution.base import AccountLedger, Fill, OrderRequest  # 导入统一账本/成交/订单请求 | Import the shared ledger, fill and order request
 from ..execution.risk import RiskSettings  # 导入风控配置 | Import risk settings
 from .indicators import ema, rsi, sma  # 导入 SMA/EMA/RSI 指标 | Import SMA/EMA/RSI indicator functions
-from .trading_base import can_add_position, sizing_qty  # 导入共享决策基元 | Import shared trading primitives
+from .trading_base import can_add_position, normalize_qty_by_step, sizing_qty  # 导入共享决策基元（含 LOT_SIZE 规整 P1）| Import shared primitives incl. lot normalization
 
 
 @dataclass(frozen=True)  # 冻结数据类：创建后不可变，保证 K 线不被策略篡改 | Frozen dataclass: immutable after creation to prevent strategies from mutating candles
@@ -272,6 +272,9 @@ class TradeAPI:
         # the symbol filters. Zero keeps legacy results untouched; the real value reproduces the
         # live venue rejecting dust orders.
         self.min_notional = 0.0  # 最小名义金额（计价币）| Minimum notional in the quote asset
+        # LOT_SIZE 数量规整（P1）：0 表示不规整（兼容历史），由回测引擎按交易所规则注入。
+        self.lot_step = 0.0  # 数量步长 | Lot step
+        self.lot_min_qty = 0.0  # 最小数量 | Lot minimum
 
     # ------------------------------------------------------------------
     # 账本状态只读代理：保持 api.cash / api.long_qty 等既有用法不变
@@ -914,6 +917,16 @@ class TradeAPI:
                     self.fee_rate,  # 手续费率 | Fee rate
                     self.slippage,  # 滑点比例 | Slippage ratio
                 )  # 数量换算结束 | End of sizing
+            # LOT_SIZE 数量规整（P1）：与实盘共用 normalize_qty_by_step，使三模式建仓数量一致。
+            # 默认 step=0 时原样保留（兼容历史）；碎单（低于 min_qty）三模式同口径取消。
+            fill_qty = normalize_qty_by_step(  # 规整数量 | Normalize quantity
+                fill_qty,  # 原数量 | Raw quantity
+                step_size=self.lot_step,  # 步长 | Step
+                min_qty=self.lot_min_qty,  # 最小量 | Minimum
+            )  # 规整结束 | End of normalization
+            if fill_qty <= 0:  # 规整后不可下单（碎单）| Unorderable after normalization
+                self.log(f"数量低于 LOT_SIZE 最小量 {self.lot_min_qty}，取消：{order.side}")  # 记录原因 | Log the reason
+                continue  # 跳过该订单 | Skip this order
             # 最小名义金额：实盘会被交易所过滤器拒绝的碎单，回测里同样不成交，
             # 否则小资金/小比例策略在回测中"能成交"、实盘全部报错，绩效不可比。
             # Minimum notional: dust orders the venue would reject must not fill in the backtest

@@ -157,6 +157,8 @@ def run_backtest(
     leverage: float = 1.0,  # 杠杆倍数，1 表示现货全额，>1 表示合约保证金交易 | Leverage; 1 is spot, >1 is margin
     min_notional: float = 0.0,  # 交易所最小名义金额，0 表示不约束 | Exchange minimum notional, 0 disables the check
     funding_rate: float = 0.0,  # 每根 K 线结算的资金费率（P4），0 表示不结算；正多头付、负空头付 | Per-bar funding rate
+    lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整（兼容历史）| Lot-size step; 0 disables
+    lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
     final_fill_basis: str = "close",  # 末根未成交订单处理：close-按收盘撮合，skip-直接放弃 | Final-bar handling: close or skip
     now: datetime | None = None,  # 收盘判定的参考时刻；None 取当前 UTC，测试可注入固定值 | Reference instant for closure checks; injectable for deterministic tests
 ) -> dict[str, Any]:
@@ -253,6 +255,10 @@ def run_backtest(
         symbol=symbol,  # 交易对（P3）：分层费率 by_symbol 按品种覆盖 | Symbol for per-symbol fee schedule
     )  # TradeAPI 创建结束 | End of TradeAPI creation
     api.min_notional = max(0.0, float(min_notional or 0.0))  # 注入交易所最小名义金额 | Inject the venue minimum notional
+    # LOT_SIZE 数量规整（P1）：与实盘同算法，默认 0 不规整保持历史可复现性。
+    # 调用方可按交易所 exchangeInfo 传入步长/最小量，使三模式建仓数量一致。
+    api.lot_step = max(0.0, float(lot_step or 0.0))  # 数量步长 | Lot step
+    api.lot_min_qty = max(0.0, float(lot_min_qty or 0.0))  # 最小数量 | Lot minimum
     strategy = strategy_cls()  # 实例化用户策略 | Instantiate the user strategy
     warmup = max(0, int(getattr(strategy_cls, "startup_candle_count", 0) or 0))  # 预热根数：前 warmup 根不产生信号 | Warmup bars: no signals in the first warmup candles
     metadata = {"pair": symbol, "interval": interval}  # 传给信号模式策略的元数据 | Metadata passed to signal-mode strategies

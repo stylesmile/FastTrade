@@ -106,6 +106,23 @@ def test_backtest_settles_funding_when_rate_provided() -> None:
     assert base_yes.get("total_funding", 0) > 0, "结果应汇总资金费便于审计"
 
 
+def test_backtest_applies_lot_size_step() -> None:
+    """P1：回测传入 lot_step 后建仓数量按步长规整，与实盘同口径。"""
+    no_step = run_backtest(
+        _candles([100.0] * 4), EntryExit, mode="event", symbol="TEST", interval="1h", fee_rate=0.0
+    )
+    with_step = run_backtest(
+        _candles([100.0] * 4), EntryExit, mode="event", symbol="TEST", interval="1h", fee_rate=0.0,
+        lot_step=1.0,  # 数量步长 1
+    )
+    no_step_buys = [t for t in no_step["trades"] if t["side"] == "buy"]
+    with_step_buys = [t for t in with_step["trades"] if t["side"] == "buy"]
+    assert no_step_buys and with_step_buys
+    # 规整后数量应为整数倍（步长 1）
+    assert abs(with_step_buys[0]["qty"] - round(with_step_buys[0]["qty"])) < 1e-6
+    assert with_step_buys[0]["qty"] <= no_step_buys[0]["qty"]  # 向下取整不会变大
+
+
 def test_fee_schedule_helper_loads_strategy_schedule(monkeypatch) -> None:
     """P7：一键平仓/风控重置恢复账本时应能取到策略声明的分层费率表。"""
     from types import SimpleNamespace
@@ -119,6 +136,17 @@ def test_fee_schedule_helper_loads_strategy_schedule(monkeypatch) -> None:
         lambda _name: SimpleNamespace(cls=SimpleNamespace(fee_schedule=expected)),
     )
     assert runtime_service._fee_schedule_for_strategy("whatever") is expected
+
+
+def test_normalize_qty_by_step_shared_logic() -> None:
+    """P1：LOT_SIZE 规整纯函数，三模式共用同一算法。"""
+    from app.modules.quant.strategy.trading_base import normalize_qty_by_step
+
+    assert normalize_qty_by_step(44.37123, step_size=0.1) == 44.3  # 向下取整 | Floor
+    assert normalize_qty_by_step(0.0005, step_size=0.001, min_qty=0.001) == 0.0  # 碎单取消 | Dust rejected
+    assert normalize_qty_by_step(1000.0, step_size=0.1, max_qty=50.0) == 50.0  # 上限裁剪 | Clamp max
+    assert normalize_qty_by_step(44.37123) == 44.37123  # 无步长只保留精度 | No step keeps precision
+    assert normalize_qty_by_step(-1.0, step_size=0.1) == 0.0  # 非法数量 | Invalid
 
 
 def test_fee_schedule_helper_degrades_on_error(monkeypatch) -> None:

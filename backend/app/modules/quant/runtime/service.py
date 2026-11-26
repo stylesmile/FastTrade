@@ -1131,6 +1131,9 @@ async def _run_strategy_tick_impl(
     # only exit positions and exits are exempt from the floor, so they skip the lookup entirely.
     venue_rules = await symbol_rules(obj.symbol) if not risk_only else {}  # 心跳不查规则 | Heartbeats skip the lookup
     min_notional = float(venue_rules.get("min_notional") or 0.0)  # 最小名义额（计价币）| Minimum notional in the quote asset
+    # LOT_SIZE 数量规整（P1）：从交易所规则读取，三模式同口径建仓
+    lot_step = float(venue_rules.get("step_size") or 0.0)  # 数量步长 | Lot step
+    lot_min_qty = float(venue_rules.get("min_qty") or 0.0)  # 最小数量 | Lot minimum
     # 运行一次 tick；任何失败都落库以便页面排查，然后重新抛出
     # Run one tick; persist any failure for UI troubleshooting, then re-raise.
     try:
@@ -1154,6 +1157,8 @@ async def _run_strategy_tick_impl(
             min_notional=min_notional,  # 交易所最小名义额，模拟盘同口径校验 | Same venue floor for paper mode
             entries_blocked=entries_blocked,  # 对账失败时禁止开仓（退出仍放行）| Block entries after a failed reconciliation
             funding_rate=funding_rate,  # 资金费率（审计 B2）| Funding rate
+            lot_step=lot_step,  # LOT_SIZE 数量步长（P1）| Lot step
+            lot_min_qty=lot_min_qty,  # LOT_SIZE 最小数量（P1）| Lot minimum
         )
     except Exception as exc:  # noqa: BLE001 - 任何失败落库，供页面排查 | Persist any failure for UI troubleshooting
         # 区分可重试错误与致命错误：网络抖动/限流/交易所维护属可重试，

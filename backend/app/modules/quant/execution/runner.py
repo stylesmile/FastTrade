@@ -243,6 +243,8 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     min_notional: float = 0.0,  # 交易所最小名义额（计价币），0 表示不约束 | Venue minimum notional, 0 disables
     entries_blocked: bool = False,  # 是否禁止开仓（对账失败等 fail-closed 场景）| Block entries (fail-closed)
     funding_rate: float = 0.0,  # 本次资金费率（审计 B2），0 表示不结算；正多头付、负空头付 | Funding rate for this tick
+    lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整 | Lot-size step; 0 disables
+    lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
 ) -> TickResult:  # 返回本次 tick 的结果 | Return this tick's result
     """执行一次策略 tick | Execute one strategy tick.
 
@@ -555,6 +557,16 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
                     ledger.fee_rate,  # 手续费率 | Fee rate
                     ledger.slippage,  # 滑点比例 | Slippage ratio
                 )  # 数量换算结束 | End of sizing
+            # LOT_SIZE 数量规整（P1）：模拟盘/dry_run 与实盘共用同一算法，三模式建仓数量一致。
+            # 实盘真单在 LiveExecutor 内还会按交易所规则再规整一次（幂等，结果相同）。
+            if lot_step > 0 or lot_min_qty > 0:  # 配置了规整规则才处理 | Normalize only when configured
+                from ..strategy.trading_base import normalize_qty_by_step  # 延迟导入避免循环 | Lazy import
+
+                normalized = normalize_qty_by_step(fill_qty, step_size=lot_step, min_qty=lot_min_qty)  # 规整数量 | Normalize qty
+                if normalized <= 0:  # 碎单取消 | Dust order cancelled
+                    api.log(f"数量低于 LOT_SIZE 最小量 {lot_min_qty}，取消：{order.side}")  # 记录原因 | Log the reason
+                    continue  # 跳过该单 | Skip this order
+                fill_qty = normalized  # 使用规整后数量 | Use normalized quantity
             sized = _replace_qty(order, fill_qty)  # 用成交价口径数量构造订单 | Build the order at the fill quantity
             # 交易所最小名义额：低于下限的订单在实盘会被直接拒绝，模拟盘若不校验就会成交
             # "实盘永远做不到"的碎单，让两种模式的结果失去可比性。平仓单豁免，否则小仓位平不掉。

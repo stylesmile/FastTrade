@@ -19,6 +19,7 @@
 
 from __future__ import annotations  # 允许前向引用类型标注 | Allow forward-referenced type annotations
 
+import math  # 导入数学库（数量步长向下取整）| Import math for qty step flooring
 from datetime import UTC, datetime, timedelta  # 导入时间工具（K 线收盘判定）| Import datetime helpers for bar-closure checks
 
 # 周期单位 → 秒数换算表 | Interval unit -> seconds conversion table
@@ -99,6 +100,43 @@ def sizing_qty(  # 按资金比例换算下单数量 | Convert a capital ratio i
     if unit_cost <= 0:  # 防御除零 | Guard against division by zero
         return 0.0  # 返回 0 | Return 0
     return cash * ratio / unit_cost  # 预算除以单位成本得数量 | Budget divided by unit cost
+
+
+def normalize_qty_by_step(
+    qty: float,
+    *,
+    step_size: float = 0.0,
+    min_qty: float = 0.0,
+    max_qty: float = 0.0,
+) -> float:
+    """按交易所 LOT_SIZE 规整数量（P1 三模式共用纯函数）。
+
+    回测/模拟盘此前用任意精度数量成交，实盘却按 MARKET_LOT_SIZE 向下取整并裁剪
+    [minQty, maxQty]，同一信号三模式建仓数量不同、净值漂移。本函数把数量规整收敛
+    到一处，三模式都可调用；step_size<=0 时只裁精度（退化为旧行为），保持兼容。
+
+    参数 | Parameters:
+        qty: 原始数量 | Raw quantity.
+        step_size: 数量步长，0 表示只裁精度 | Quantity step; 0 trims precision only.
+        min_qty: 最小数量，低于此值返回 0（实盘会被拒）| Minimum qty; below returns 0.
+        max_qty: 最大数量，0 表示不限 | Maximum qty; 0 means unlimited.
+
+    返回 | Returns:
+        float: 规整后的数量；低于最小量返回 0 | Normalized qty, 0 when below minimum.
+    """
+    if qty <= 0:  # 数量非法 | Invalid quantity
+        return 0.0  # 不可下单 | Unorderable
+    step = max(0.0, float(step_size))  # 步长非负 | Non-negative step
+    if step > 0:  # 有步长时向下取整到整数倍 | Floor to step multiple
+        normalized = math.floor(qty / step + 1e-9) * step  # 加极小量避免浮点误差致少取一档 | Epsilon guards float drift
+    else:  # 无步长时仅裁精度 | Trim precision only
+        normalized = qty  # 原样保留 | Keep as-is
+    if max_qty > 0 and normalized > max_qty:  # 超过上限 | Above maximum
+        normalized = math.floor(max_qty / step + 1e-9) * step if step > 0 else max_qty  # 上限对齐步长 | Align cap to step
+    normalized = round(normalized, 8)  # 统一精度 | Normalize precision
+    if min_qty > 0 and normalized < min_qty - 1e-12:  # 低于最小量 | Below minimum
+        return 0.0  # 实盘会被拒，三模式同口径取消 | Venue would reject; cancel in all modes
+    return max(normalized, 0.0)  # 非负结果 | Non-negative result
 
 
 def apply_slippage(price: float, is_buy: bool, slippage: float) -> float:  # 按方向应用滑点 | Apply slippage by side
