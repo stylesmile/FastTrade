@@ -70,6 +70,9 @@
         <el-form-item label="做空">
           <el-switch v-model="form.allow_short" />
         </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="form.description" placeholder="可选，实例用途说明" style="width: 200px" />
+        </el-form-item>
         <el-form-item v-if="mode === 'live'" label="dry-run">
           <el-switch v-model="form.dry_run" />
           <span class="ml-2 text-xs text-gray-500">{{ form.dry_run ? '模拟' : '真实下单' }}</span>
@@ -205,7 +208,7 @@
     <el-card v-if="current" ref="detailCardRef" shadow="never">      <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">实例详情：{{ current.name }}</span>
-          <el-button link @click="current = null; trades = []">关闭</el-button>
+          <el-button link @click="closeDetail">关闭</el-button>
         </div>
       </template>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4" v-if="current.account">
@@ -315,6 +318,7 @@ import QuantLiveAPI, {
 } from "@api/module_quant/live.ts";
 import { QuantBacktestAPI, type QuantStrategyTable } from "@api/module_quant/backtest.ts";
 import { formatDateTime } from "@utils/common";
+import { recallDetailId, rememberDetailId } from "./detailPersistence.ts";
 
 const props = defineProps<{ mode: "paper" | "live" }>();
 
@@ -367,6 +371,7 @@ const form = ref<QuantLiveStrategyForm>({
   dry_run: true,
   api_key: "",
   api_secret: "",
+  description: "",
 });
 
 type LiveRow = Record<string, any>;
@@ -503,12 +508,20 @@ const handleTick = async (row: LiveRow) => {
   }
 };
 
+/** 关闭详情卡片并清除持久化状态（审计 U10）。 */
+const closeDetail = () => {
+  current.value = null;  // 清空当前详情 | Clear current detail
+  trades.value = [];  // 清空成交流水 | Clear trades
+  rememberDetailId(props.mode, null, sessionStorage);  // 清除持久化 | Clear persisted id
+};
+
 /** 打开实例详情：请求失败时必须给出可见反馈，否则用户只看到「点击没反应」 */
 const handleSelect = async (row: LiveRow) => {
   try {
     const { data: res } = await QuantLiveAPI.detail(row.id);
     // 详情接口异常返回（如实例已删除）时回退到列表行，保证详情卡片仍能打开
     current.value = res?.data ?? items.value.find((item) => item.id === row.id) ?? null;
+    rememberDetailId(props.mode, current.value?.id ?? null, sessionStorage);  // 详情状态持久化（审计 U10）
     await loadTrades(row.id);
     // 详情卡片在页面底部，打开后滚动到可见区域，避免用户以为「点击没反应」
     await nextTick();
@@ -620,13 +633,21 @@ const handleResetRisk = async (row: LiveRow) => {
 const handleDelete = async (row: LiveRow) => {
   await ElMessageBox.confirm(`确定删除实例「${row.name}」？`, "提示", { type: "warning" });
   await QuantLiveAPI.remove(row.id);
-  if (current.value?.id === row.id) current.value = null;
+  if (current.value?.id === row.id) closeDetail();
   ElMessage.success("已删除");
   await fetchList();
 };
 
 onMounted(() => {
-  void fetchList();
+  void fetchList().then(() => {
+    // 刷新后恢复上次打开的详情（审计 U10）：仅在实例仍存在时恢复，避免残留脏 ID。
+    const savedId = recallDetailId(props.mode, sessionStorage);
+    if (savedId != null) {
+      const row = items.value.find((item) => item.id === savedId);
+      if (row) void handleSelect(row);
+      else rememberDetailId(props.mode, null, sessionStorage);
+    }
+  });
   void fetchStrategies();
   // 运行中的实例净值/最近 tick 需要持续更新（审计 F7）：仅在存在运行中实例时每 10s 刷新，
   // 避免无意义轮询；页面卸载时清理定时器。
