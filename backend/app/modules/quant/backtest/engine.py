@@ -156,6 +156,7 @@ def run_backtest(
     allow_short: bool = True,
     leverage: float = 1.0,  # 杠杆倍数，1 表示现货全额，>1 表示合约保证金交易 | Leverage; 1 is spot, >1 is margin
     min_notional: float = 0.0,  # 交易所最小名义金额，0 表示不约束 | Exchange minimum notional, 0 disables the check
+    funding_rate: float = 0.0,  # 每根 K 线结算的资金费率（P4），0 表示不结算；正多头付、负空头付 | Per-bar funding rate
     final_fill_basis: str = "close",  # 末根未成交订单处理：close-按收盘撮合，skip-直接放弃 | Final-bar handling: close or skip
     now: datetime | None = None,  # 收盘判定的参考时刻；None 取当前 UTC，测试可注入固定值 | Reference instant for closure checks; injectable for deterministic tests
 ) -> dict[str, Any]:
@@ -249,6 +250,7 @@ def run_backtest(
         allow_add=bool(getattr(strategy_cls, "allow_position_add", False)),  # 是否允许重复开仓 | Whether pyramiding is allowed
         leverage=leverage,  # 杠杆倍数 | Leverage
         fee_schedule=getattr(strategy_cls, "fee_schedule", None),  # 策略可声明分层费率表 | Strategy may declare a layered fee schedule
+        symbol=symbol,  # 交易对（P3）：分层费率 by_symbol 按品种覆盖 | Symbol for per-symbol fee schedule
     )  # TradeAPI 创建结束 | End of TradeAPI creation
     api.min_notional = max(0.0, float(min_notional or 0.0))  # 注入交易所最小名义金额 | Inject the venue minimum notional
     strategy = strategy_cls()  # 实例化用户策略 | Instantiate the user strategy
@@ -279,6 +281,11 @@ def run_backtest(
             # 风控优先于信号：先用本根区间更新移动止损极值，再判定止损与回撤熔断
             # Risk runs before signals: update trailing extremes with this bar's range, then evaluate stops.
             candle = candles[index]  # 当前 K 线 | Current candle
+            # 资金费结算（P4）：与模拟盘/实盘同口径，按当前持仓与费率扣减现金。
+            # 每根 K 线结算一次；调用方若只想在结算时点收费，可仅在对应 bar 传非零 rate
+            # （此处的 rate 为常量入参，0 时完全无副作用）。
+            if funding_rate:  # 有资金费率才结算 | Settle only when a rate is supplied
+                api.ledger.apply_funding(price=candle.close, rate=funding_rate)  # 结算资金费 | Settle funding
             api.mark(candle.close, candle.low, candle.high)  # 更新持仓期极值与净值峰值 | Update holding extremes and the equity peak
             for risk_order, risk_price in api.risk_orders(candle.open, candle.low, candle.high):  # 遍历触发的强平单 | Iterate triggered forced exits
                 api.execute_now(risk_order, risk_price)  # 当根立即撮合（含跳空处理）| Fill immediately on this bar (gap-adjusted)
@@ -368,6 +375,8 @@ def run_backtest(
         "dropped_unclosed": dropped_unclosed,  # 被丢弃的未收盘根数 | Dropped unclosed bars
         "fill_basis": "next_open",  # 常规成交口径：下一根开盘 | Regular fill basis: next open
         "final_fill_basis": final_fill_basis,  # 末根口径：close/skip | Final-bar basis
+        "funding_rate": funding_rate,  # 本次资金费率（P4），便于审计 | Funding rate for auditability
+        "total_funding": round(api.ledger.total_funding, 6),  # 累计资金费净支出（P4）| Cumulative funding paid
         "min_notional": api.min_notional,  # 生效的最小名义金额 | Effective minimum notional
         "slippage_assumption": slippage,  # 本次使用的滑点假设，便于审计乐观程度 | Slippage assumption for auditability
         "leverage": api.leverage,  # 实际生效的杠杆倍数（服务层可能把现货强制为 1）| Effective leverage

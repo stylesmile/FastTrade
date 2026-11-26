@@ -584,6 +584,20 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     await db.commit()  # 提交删除 | Commit the deletion
 
 
+def _fee_schedule_for_strategy(strategy_name: str) -> Any | None:
+    """取策略声明的分层费率表，供手工干预路径恢复账本时使用（P7）。
+
+    一键平仓/风控重置不走正常 tick，需单独注入 fee_schedule，否则平仓手续费退化为
+    标量费率，与回测和正常 tick 的口径不一致。策略加载失败时降级为 None。
+    """
+    try:
+        info = load_strategy(strategy_name)  # 加载策略类 | Load strategy class
+        return getattr(info.cls, "fee_schedule", None)  # 分层费率表 | Layered fee schedule
+    except Exception as exc:  # noqa: BLE001 - 手工干预不应因费率表读取失败而中断
+        logger.warning(f"读取策略分层费率失败({strategy_name})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
+        return None  # 降级为标量费率 | Fall back to scalar rate
+
+
 async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = None) -> dict[str, Any]:
     """一键平掉实例的全部持仓（审计 F4）。
 
@@ -603,7 +617,10 @@ async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = N
         CustomException: 实例不存在或无法取得价格 | Instance missing or no price available.
     """
     obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
-    ledger = AccountLedger.from_snapshot(obj.account, fee_rate=obj.fee_rate, slippage=obj.slippage)  # 从快照恢复账本 | Restore the ledger
+    ledger = AccountLedger.from_snapshot(
+        obj.account, fee_rate=obj.fee_rate, slippage=obj.slippage,
+        fee_schedule=_fee_schedule_for_strategy(obj.strategy_name),  # P7：手工平仓也用策略分层费率
+    )  # 从快照恢复账本 | Restore the ledger
     if ledger.long_qty <= 1e-12 and ledger.short_qty <= 1e-12:  # 无持仓 | No position
         return {"strategy_id": strategy_id, "closed": 0, "fills": [], "message": "当前无持仓"}  # 直接返回 | Return early
     price = float((obj.last_result or {}).get("price") or 0.0)  # 最近一次 tick 价格 | Last tick price
@@ -683,7 +700,10 @@ async def reset_risk_state(strategy_id: int, *, db: AsyncSession) -> dict[str, A
     account = dict(obj.account or {})  # 读取账户快照 | Read the account snapshot
     previous = {"halted": bool(account.get("halted")), "liquidated": bool(account.get("liquidated"))}  # 记录原状态 | Record previous flags
     # 用账本对象执行 resume，保证峰值重置口径与账本内部逻辑一致
-    ledger = AccountLedger.from_snapshot(account, fee_rate=obj.fee_rate, slippage=obj.slippage)  # 从快照恢复账本 | Restore the ledger
+    ledger = AccountLedger.from_snapshot(
+        account, fee_rate=obj.fee_rate, slippage=obj.slippage,
+        fee_schedule=_fee_schedule_for_strategy(obj.strategy_name),  # P7：恢复账本也用策略分层费率
+    )  # 从快照恢复账本 | Restore the ledger
     ledger.resume()  # 清除熔断/强平并重置峰值 | Clear flags and re-base the peak
     obj.account = ledger.snapshot(price=float((obj.last_result or {}).get("price") or 0.0))  # 写回新快照 | Persist the new snapshot
     obj.last_error = None  # 清空错误，便于观察后续运行 | Clear the error for a clean restart

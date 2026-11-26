@@ -225,6 +225,7 @@ class TradeAPI:
         allow_add: bool = False,  # 是否允许重复开仓加仓 | Whether repeated entries are allowed
         leverage: float = 1.0,  # 杠杆倍数，1 表示现货全额，>1 表示合约保证金 | Leverage; 1 is spot, >1 is margin
         fee_schedule: Any | None = None,  # 分层费率表（开/平/平今 + maker/taker）| Layered fee schedule
+        symbol: str = "",  # 交易对（P3）：分层费率 by_symbol 按品种覆盖计费用 | Symbol for per-symbol fee schedule
     ) -> None:
         """初始化账户 | Initialize the account.
 
@@ -250,6 +251,9 @@ class TradeAPI:
         self.initial_cash = initial_cash  # 保存初始资金（用于绩效计算）| Store initial capital for performance calc
         self.allow_short = allow_short  # 是否允许做空标志 | Shorting-allowed flag
         self.allow_add = allow_add  # 是否允许加仓标志 | Pyramiding flag
+        # 交易对（P3）：风控单与成交单构造 OrderRequest 时带上，分层费率 by_symbol 才能命中；
+        # 此前 TradeAPI 无 symbol 属性，by_symbol 覆盖在回测侧完全失效。
+        self.symbol = symbol  # 交易对 | Trading symbol
         # 是否禁止开仓（对账失败等 fail-closed 场景）；默认 False，平仓不受影响。
         # Whether entries are blocked (fail-closed, e.g. a failed reconciliation); exits are unaffected.
         self.entries_blocked = False  # 禁止开仓标志 | Entries-blocked flag
@@ -914,7 +918,12 @@ class TradeAPI:
             # 否则小资金/小比例策略在回测中"能成交"、实盘全部报错，绩效不可比。
             # Minimum notional: dust orders the venue would reject must not fill in the backtest
             # either, otherwise small-capital runs look tradeable while every live order errors out.
-            if self.min_notional > 0 and fill_qty * open_price < self.min_notional:  # 低于交易所最小额 | Below the venue minimum
+            # 最小名义额只校验开仓单（P2）：平仓/止损若低于下限被拒，仓位将永久滞留，
+            # 模拟盘与实盘均豁免平仓单，回测必须同口径，否则回测收盘持仓、净值虚高。
+            # Only gate entries: rejecting a dust exit would strand the position, and both
+            # paper and live exempt exits, so the backtest must match.
+            _is_exit = order.side in {"sell", "buycover"}  # 平仓方向 | Exit side
+            if self.min_notional > 0 and not _is_exit and fill_qty * open_price < self.min_notional:  # 仅开仓校验 | Entries only
                 self.log(f"订单名义金额低于最小额 {self.min_notional}，取消：{order.side}")  # 记录取消原因 | Log the cancellation
                 continue  # 跳过该订单 | Skip this order
             fill = self.ledger.execute(  # 委托统一账本撮合 | Delegate the fill to the shared ledger
@@ -923,6 +932,7 @@ class TradeAPI:
                     qty=fill_qty,  # 成交价口径的数量 | Quantity at the fill price
                     signal_price=order.signal_price,  # 信号价格 | Signal price
                     reason=order.reason,  # 下单原因 | Order reason
+                    symbol=self.symbol,  # 交易对（P3）：分层费率 by_symbol 命中用 | Symbol for per-symbol fee
                     # 单笔成本覆盖透传（对比 vnpy 的不足补齐）| Forward the per-order cost overrides
                     fee_rate_override=order.fee_rate_override,  # 单笔费率 | Per-order fee rate
                     slippage_override=order.slippage_override,  # 单笔滑点 | Per-order slippage
