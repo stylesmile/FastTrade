@@ -31,6 +31,7 @@
 
 import asyncio  # 导入 asyncio 异步并发库 | Import asyncio for task scheduling and sleep
 import contextlib  # 导入上下文工具（忽略退订异常）| Import contextlib to suppress unsubscribe errors
+import hashlib  # 导入哈希库（共享账户密钥指纹）| Import hashing for account key fingerprints
 import math  # 导入数学库（对齐 bar 边界）| Import math for bar-boundary alignment
 import time  # 导入时间库（取当前时间戳）| Import time for the current timestamp
 from datetime import UTC, datetime  # 从 datetime 导入 UTC 与 datetime | Import UTC and datetime for timestamp handling
@@ -710,8 +711,26 @@ async def _sum_sibling_positions(db: AsyncSession, obj: QuantLiveStrategyModel) 
                 QuantLiveStrategyModel.id != obj.id,
             )
         )
+        # 用解密后的 API Key 指纹精确识别"同一账户"：仅按 (mode, symbol) 汇总会把
+        # 使用不同账户但交易同一标的的实例也算进来，导致归属守卫误判、合法实例无法开仓。
+        # Decrypt keys to fingerprint the account: grouping by (mode, symbol) alone would
+        # mistakenly include instances on different accounts trading the same symbol.
+        my_key = CryptoUtil.decrypt(obj.api_key) if obj.api_key else ""  # 本实例密钥 | This instance's key
+
+        def _fingerprint(encrypted: str | None) -> str:
+            """解密密钥生成指纹（失败返回空串，视为不同账户）| Decrypt and fingerprint."""
+            if not encrypted:  # 无密钥 | No key
+                return ""  # 空指纹 | Empty fingerprint
+            try:  # 解密可能失败 | Decryption may fail
+                return hashlib.sha256((CryptoUtil.decrypt(encrypted) or "").encode()).hexdigest()  # 密钥指纹 | Key fingerprint
+            except Exception:  # noqa: BLE001 - 解密失败视为不同账户 | Treat decrypt failure as a different account
+                return ""  # 空指纹 | Empty fingerprint
+
+        my_fp = hashlib.sha256(my_key.encode()).hexdigest() if my_key else ""  # 本实例指纹 | This instance's fingerprint
         total = 0.0
         for sibling in rows.scalars().all():
+            if not my_fp or _fingerprint(sibling.api_key) != my_fp:  # 不同账户则跳过 | Skip different accounts
+                continue
             account = dict(sibling.account or {})
             total += abs(float(account.get("long_qty") or 0.0)) + abs(float(account.get("short_qty") or 0.0))
         return total
@@ -1060,12 +1079,17 @@ async def _run_strategy_tick_impl(
                 )
             )  # 仅当 siblings>0 才有意义 | Only meaningful when siblings exist
             if siblings > 1e-12 and account_qty > 1e-12:  # 存在同账户其它实例 | Siblings share the account
-                # 账户真实仓位已被本实例对账覆盖，无法直接区分归属；用"本实例 + 其它实例"的
-                # 名义合计与账户仓位比较，超出容差说明存在无法归属的仓位。
-                # The reconciled balance cannot be split per instance, so compare the aggregate
-                # notional against the account position; a gap beyond tolerance is unattributable.
+                # 本实例对账后 account_qty 是账户全量仓位；其它实例也各自记了全量。
+                # 分配合计 = 本实例快照 + 其它实例快照（L7），与账户真实仓位比较：
+                # 若明显超出说明多实例共享账户双计数，必须拦截开仓防止互相平仓。
+                # Each instance's snapshot holds the full account position when sharing one account;
+                # summing this instance plus siblings exposes the double-counting.
                 evaluation = evaluate_ownership(
-                    OwnershipSnapshot(account_qty=account_qty, allocated_qty=siblings, tolerance=1e-8)
+                    OwnershipSnapshot(
+                        account_qty=account_qty,
+                        allocated_qty=account_qty + siblings,  # 本实例 + 其它实例 | This instance plus siblings
+                        tolerance=1e-8,
+                    )
                 )
             if not is_entry_allowed(evaluation):  # 归属不明 | Ownership unclear
                 entries_blocked = True  # 禁止开仓，平仓照常 | Block entries, allow exits

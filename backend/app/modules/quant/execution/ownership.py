@@ -74,12 +74,24 @@ def evaluate_ownership(snapshot: OwnershipSnapshot, *, max_unknown_ratio: float 
     if abs(unknown) <= tolerance:
         return OwnershipEvaluation(unknown_qty=0.0, decision="ALLOW", reason="仓位完全归属")
 
-    # 未知差额为负（策略分配 > 账户真实仓位）通常是数据滞后，记录但允许退出类操作
+    # 未知差额为负（策略分配 > 账户真实仓位）：
+    # - 轻微超额（在 ratio 容差内）通常是快照滞后，允许退出类操作；
+    # - 显著超额（L7）：多实例共享账户时每个实例对账后都把账户全量仓位记到自己账上，
+    #   分配合计会远超账户真实仓位（如账户 10、两实例各记 10 → 分配 20），
+    #   此时 A 的止损会平掉 B 的仓，必须 BLOCK 开仓并告警。
     if unknown < 0:
+        over_threshold = max(tolerance, account * max_unknown_ratio)
+        if abs(unknown) > over_threshold:
+            return OwnershipEvaluation(
+                unknown_qty=unknown,
+                decision="BLOCK",
+                reason=f"策略分配超过账户仓位 {abs(unknown):.8g}（阈值 {over_threshold:.8g}），"
+                       f"疑似共享账户双计数，禁止开仓直至人工核对",
+            )
         return OwnershipEvaluation(
             unknown_qty=unknown,
             decision="ALLOW",
-            reason="策略分配超过账户仓位（可能是滞后快照），建议尽快对账",
+            reason="策略分配略超账户仓位（轻微快照滞后），建议尽快对账",
         )
 
     threshold = max(tolerance, account * max_unknown_ratio)
