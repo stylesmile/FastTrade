@@ -252,6 +252,10 @@ class QuantLiveStrategyCreateSchema(QuantIntervalValidatorMixin):
         le=0.5,
         description="维持保证金率，用于强平判定；默认 0.5%，可按交易所分档调整（审计 P5）",
     )  # 维持保证金率 | Maintenance margin rate
+    # 账户级风控限额（L6）：0 表示不启用。存于 account 快照 JSON，无需 DB 迁移。
+    max_daily_loss: float = Field(default=0.0, ge=0.0, description="账户单日最大亏损（计价币），0 表示不启用")  # 日亏损上限 | Daily loss cap
+    max_position_notional: float = Field(default=0.0, ge=0.0, description="账户最大持仓名义额，0 表示不启用")  # 持仓上限 | Position cap
+    max_order_notional: float = Field(default=0.0, ge=0.0, description="账户单笔最大名义额，0 表示不启用")  # 单笔上限 | Order cap
 
     @field_validator("mode")  # 字段校验器：校验运行模式 | Field validator for run mode
     @classmethod  # 校验器是类方法 | Validators are class methods
@@ -283,6 +287,10 @@ class QuantLiveStrategyUpdateSchema(BaseModel):
     api_key: str | None = Field(default=None, description="币安 API Key；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
     api_secret: str | None = Field(default=None, description="币安 API Secret；不传该字段表示不修改，传空字符串表示清空")  # 不传=不改，空串=清空 | Omit to keep, "" to clear
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
+    # 账户级风控限额（L6）：None 表示不改，0 表示关闭该项
+    max_daily_loss: float | None = Field(default=None, ge=0.0, description="账户单日最大亏损，None 不改，0 关闭")  # 日亏损上限 | Daily loss cap
+    max_position_notional: float | None = Field(default=None, ge=0.0, description="账户最大持仓名义额，None 不改，0 关闭")  # 持仓上限 | Position cap
+    max_order_notional: float | None = Field(default=None, ge=0.0, description="账户单笔最大名义额，None 不改，0 关闭")  # 单笔上限 | Order cap
     confirm_real_trading: bool = Field(default=False, description="确认切换为真实交易（dry_run=False 时必填 true）")  # 真实交易确认 | Real-trading confirmation
 
 

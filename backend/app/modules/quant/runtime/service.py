@@ -428,6 +428,14 @@ async def create_live_strategy(
         leverage=params.leverage,
         maintenance_margin_rate=float(getattr(params, "maintenance_margin_rate", 0.005) or 0.005),  # 维持保证金率（审计 P5）| Maintenance margin rate
     )  # 按初始资金/费率/滑点/杠杆建账户账本 | Build ledger from cash, fee, slippage and leverage
+    # 账户级风控限额写入初始快照（L6）：从快照读取，无需 DB 迁移
+    _account_snapshot = ledger.snapshot()  # 初始账本快照 | Initial ledger snapshot
+    _account_snapshot.update(  # 写入风控限额 | Persist risk limits
+        max_daily_loss=float(getattr(params, "max_daily_loss", 0.0) or 0.0),  # 日亏损上限 | Daily loss cap
+        max_position_notional=float(getattr(params, "max_position_notional", 0.0) or 0.0),  # 持仓上限 | Position cap
+        max_order_notional=float(getattr(params, "max_order_notional", 0.0) or 0.0),  # 单笔上限 | Order cap
+        daily_start_equity=float(params.initial_cash),  # 当日起始净值基准 | Daily start equity baseline
+    )
     # 组装 ORM 对象：填充基础字段、账户快照、加密密钥与审计字段
     # Assemble the ORM object: base fields, account snapshot, encrypted secrets and audit fields.
     obj = QuantLiveStrategyModel(
@@ -443,7 +451,7 @@ async def create_live_strategy(
         dry_run=params.dry_run,  # 是否模拟下单（实盘模式）| Whether to dry-run orders (live mode)
         allow_short=params.allow_short,  # 是否允许做空 | Whether shorting is allowed
         status=0,  # 初始状态：0 表示停止 | Initial status: 0 means stopped
-        account=ledger.snapshot(),  # 账户初始快照 | Initial account snapshot
+        account=_account_snapshot,  # 账户初始快照（含风控限额 L6）| Initial account snapshot with risk limits
         api_key=CryptoUtil.encrypt(params.api_key) if params.api_key else None,  # 加密 API Key，空则存 None | Encrypt API key or None
         api_secret=CryptoUtil.encrypt(params.api_secret) if params.api_secret else None,  # 加密 API Secret，空则存 None | Encrypt API secret or None
         description=params.description,  # 描述信息 | Description
@@ -507,6 +515,15 @@ async def update_live_strategy(
             value = updates.pop(key)  # 取出并移除密钥值，避免后续通用写回 | Pop the secret so generic loop won't overwrite it
             setattr(obj, key, CryptoUtil.encrypt(value) if value else None)  # 加密后写回，空则置 None | Write back encrypted or None
             _ = obj_key  # 保留原值引用，避免未使用告警 | Keep reference to original to avoid unused warning
+    # 账户级风控限额写入快照（L6）：这些字段不是 ORM 列，必须从 updates 中取出并
+    # 合并进 account JSON，否则 setattr 只会产生不持久化的临时属性。
+    _limit_keys = ("max_daily_loss", "max_position_notional", "max_order_notional")  # 限额字段 | Limit fields
+    if any(key in updates for key in _limit_keys):  # 有限额变更 | Limit update present
+        account = dict(obj.account or {})  # 读快照 | Read snapshot
+        for key in _limit_keys:  # 逐字段合并 | Merge each field
+            if key in updates:  # 本次更新包含 | Included in this update
+                account[key] = max(0.0, float(updates.pop(key) or 0.0))  # 写入并移除 | Write and remove from generic loop
+        obj.account = account  # 写回快照 | Write back snapshot
     for key, value in updates.items():  # 遍历剩余普通字段 | Iterate over remaining ordinary fields
         setattr(obj, key, value)  # 逐字段写回实例 | Set each field on the instance
     user_id = _user_id(auth)  # 提取当前用户 ID 用于审计 | Extract current user id for audit
@@ -582,6 +599,30 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
     obj.is_deleted = True  # 标记逻辑删除 | Mark as soft-deleted
     await db.commit()  # 提交删除 | Commit the deletion
+
+
+def account_risk_limits(obj: Any) -> AccountRiskLimits:
+    """从实例账户快照读取账户级风控限额（L6）。
+
+    此前限额通过 ``getattr(obj, "max_daily_loss", 0)`` 读取，但模型没有这些列，
+    导致四个限额恒为 0、防护永不启用。修复后从 account 快照 JSON 读取，
+    创建/更新时可配置；旧快照缺字段时回退 0（不启用），保持兼容。
+    """
+    account = dict(getattr(obj, "account", None) or {})  # 账户快照 | Account snapshot
+
+    def _num(key: str) -> float:
+        """读取非负限额，缺失/非法回退 0。"""
+        try:
+            return max(0.0, float(account.get(key) or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    return AccountRiskLimits(
+        max_daily_loss=_num("max_daily_loss"),
+        max_position_notional=_num("max_position_notional"),
+        max_order_notional=_num("max_order_notional"),
+        daily_start_equity=_num("daily_start_equity"),
+    )
 
 
 def _fee_schedule_for_strategy(strategy_name: str) -> Any | None:
@@ -1044,12 +1085,7 @@ async def _run_strategy_tick_impl(
             short_qty = float(account.get("short_qty") or 0.0)  # 空头持仓 | Short quantity
             price_now = float((obj.last_result or {}).get("price") or 0.0)  # 最近价格 | Latest price
             position_notional = (abs(long_qty) + abs(short_qty)) * max(0.0, price_now)  # 持仓名义额 | Position notional
-            limits = AccountRiskLimits(  # 账户级限额（0 表示不启用）| Account limits (0 disables)
-                max_daily_loss=float(getattr(obj, "max_daily_loss", 0.0) or 0.0),  # 日亏损上限 | Daily loss cap
-                max_position_notional=float(getattr(obj, "max_position_notional", 0.0) or 0.0),  # 持仓上限 | Position cap
-                max_order_notional=float(getattr(obj, "max_order_notional", 0.0) or 0.0),  # 单笔上限 | Order cap
-                daily_start_equity=float(account.get("daily_start_equity") or 0.0),  # 当日起始净值 | Daily start equity
-            )
+            limits = account_risk_limits(obj)  # 账户级限额（从快照读取，L6）| Account limits from snapshot
             risk_eval = evaluate_account_risk(  # 校验账户级限额 | Evaluate account limits
                 current_equity=equity_now,
                 position_notional=position_notional,
