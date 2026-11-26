@@ -186,6 +186,10 @@ class QuantBacktestCreateSchema(BaseModel):
     fee_rate: float = Field(default=0.001, ge=0, le=0.1, description="单边手续费率，0.001=0.1%")  # 单边手续费率，0~0.1 | One-way fee rate, 0~0.1
     slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例，0.001=0.1%")  # 滑点比例，0~0.1 | Slippage ratio, 0~0.1
     leverage: float = Field(default=1.0, ge=1, le=125, description="杠杆倍数，1=现货全额，10=10 倍杠杆（仅合约数据集生效）")  # 杠杆倍数 | Leverage multiple
+    final_fill_basis: Literal["close", "skip"] = Field(
+        default="close",
+        description="末根信号成交口径：close-按末根收盘撮合（历史默认），skip-放弃（与实盘'必须有下一根开盘才成交'对齐）",
+    )  # 末根成交口径 | Final-bar fill basis
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
 
     @model_validator(mode="after")  # 模型级校验器，在所有字段校验之后运行 | Model-level validator, runs after all field validators

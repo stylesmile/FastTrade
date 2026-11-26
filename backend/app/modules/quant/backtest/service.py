@@ -114,6 +114,7 @@ async def create_backtests(
                 # 现货不允许做空，合约允许 | Spot disallows shorting; futures allows it
                 allow_short=market == "futures",  # 仅合约允许做空 | Only futures markets allow shorting
                 leverage=leverage,  # 杠杆倍数（合约生效，现货 1 倍）| Leverage (applies to futures, 1x on spot)
+                final_fill_basis=getattr(params, "final_fill_basis", "close"),  # 末根口径（可对齐实盘 skip）| Final-bar basis
             )  # 回测执行结束 | End of backtest call
         except Exception as exc:  # noqa: BLE001 - 任何失败都要落库，便于页面排查 | Any failure must be persisted for UI diagnosis
             obj.status = 2  # 标记失败 | Mark as failed
