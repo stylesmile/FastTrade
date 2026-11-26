@@ -79,12 +79,12 @@ export const QuantLiveAPI = {
     });
   },
 
-  /** 查询成交流水 */
-  trades(id: number, limit = 200) {
+  /** 查询成交流水（支持分页偏移，审计 U8） */
+  trades(id: number, limit = 200, offset = 0) {
     return request<ApiResponse<QuantLiveTradeRecord[]>>({
       url: `${API_PATH}/trades/${id}`,
       method: "get",
-      params: { limit },
+      params: { limit, offset },
     });
   },
 

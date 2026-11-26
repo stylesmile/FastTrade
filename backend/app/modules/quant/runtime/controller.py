@@ -391,6 +391,7 @@ async def list_trade_records_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:query"]))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
     limit: Annotated[int, Query(ge=1, le=500)] = 200,  # 数量上限（1~500，默认 200）| Row limit (1-500, default 200)
+    offset: Annotated[int, Query(ge=0)] = 0,  # 分页偏移（审计 U8）| Pagination offset
 ):
     """查询实例的实时成交流水。
 
@@ -408,7 +409,7 @@ async def list_trade_records_controller(
         ResponseSchema[list[QuantTradeRecordOutSchema]]: 包装后的成交流水列表 | Wrapped trade record list.
     """
     await _require_mode_permission(strategy_id, "query", auth=auth, db=db)  # 按 mode 校验查询权限（审计 U1）
-    items = await list_trade_records(db, strategy_id=strategy_id, limit=limit)  # 调用服务查询成交流水 | Call service to list trade records
+    items = await list_trade_records(db, strategy_id=strategy_id, limit=limit, offset=offset)  # 调用服务查询成交流水（分页）| Call service to list trade records (paged)
     return SuccessResponse(data=[QuantTradeRecordOutSchema.model_validate(item) for item in items], msg="查询成功")  # 逐条校验为响应模型并包装 | Validate each into output schema and wrap
 
 

@@ -261,7 +261,13 @@
           被拒订单（{{ rejectedRows.length }} 笔）：{{ rejectedRows.join("、") }}
         </div>
       </div>
-      <div class="text-xs text-gray-500 mb-1">成交流水（最近 {{ trades.length }} 条）</div>
+      <div class="flex items-center justify-between mb-1">
+        <div class="text-xs text-gray-500">成交流水（第 {{ tradePage + 1 }} 页，每页 {{ tradePageSize }} 条）</div>
+        <div class="flex items-center gap-1">
+          <el-button size="small" :disabled="tradePage === 0" @click="prevTradePage">上一页</el-button>
+          <el-button size="small" :disabled="trades.length < tradePageSize" @click="nextTradePage">下一页</el-button>
+        </div>
+      </div>
       <el-table :data="trades" border stripe size="small" max-height="300">
         <el-table-column prop="trade_time" label="时间" min-width="170" />
         <el-table-column prop="side" label="方向" width="100" />
@@ -512,6 +518,7 @@ const handleTick = async (row: LiveRow) => {
 const closeDetail = () => {
   current.value = null;  // 清空当前详情 | Clear current detail
   trades.value = [];  // 清空成交流水 | Clear trades
+  tradePage.value = 0;  // 重置分页 | Reset pagination
   rememberDetailId(props.mode, null, sessionStorage);  // 清除持久化 | Clear persisted id
 };
 
@@ -522,6 +529,7 @@ const handleSelect = async (row: LiveRow) => {
     // 详情接口异常返回（如实例已删除）时回退到列表行，保证详情卡片仍能打开
     current.value = res?.data ?? items.value.find((item) => item.id === row.id) ?? null;
     rememberDetailId(props.mode, current.value?.id ?? null, sessionStorage);  // 详情状态持久化（审计 U10）
+    tradePage.value = 0;  // 打开新详情时回到第一页 | Reset pagination on new detail
     await loadTrades(row.id);
     // 详情卡片在页面底部，打开后滚动到可见区域，避免用户以为「点击没反应」
     await nextTick();
@@ -532,9 +540,20 @@ const handleSelect = async (row: LiveRow) => {
   }
 };
 
+/** 成交流水分页（审计 U8）：无 total 字段，用"满页即可能有下一页"驱动翻页。 */
+const tradePage = ref(0);  // 当前页（0 基）| Current page
+const tradePageSize = 50;  // 每页条数 | Page size
 const loadTrades = async (id: number) => {
-  const { data: res } = await QuantLiveAPI.trades(id);
+  const { data: res } = await QuantLiveAPI.trades(id, tradePageSize, tradePage.value * tradePageSize);
   trades.value = res?.data ?? [];
+};
+const nextTradePage = async () => {
+  tradePage.value += 1;  // 下一页 | Next page
+  if (current.value) await loadTrades(current.value.id);
+};
+const prevTradePage = async () => {
+  tradePage.value = Math.max(0, tradePage.value - 1);  // 上一页，不小于 0 | Previous page, floor at 0
+  if (current.value) await loadTrades(current.value.id);
 };
 
 /* ---------- 编辑实例（审计 F3） ---------- */

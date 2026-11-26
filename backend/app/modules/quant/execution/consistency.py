@@ -101,3 +101,71 @@ def check_ledger_consistency(
             f"差额 {delta:g}；可能是崩溃丢流水或重复记账，建议人工核对"
         ),
     )
+
+
+def check_paper_consistency(
+    *,
+    ledger_long_qty: float,
+    trades: list[dict[str, Any]] | None,
+    tolerance: float = 1e-8,
+) -> LedgerConsistencyReport:
+    """用模拟盘成交流水复算多头持仓并与账本快照对比（审计 B7）。
+
+    模拟盘没有交易所对账兜底，崩溃丢流水后账本与流水会一起漂移且无告警。
+    本函数按流水方向（buy 增仓、sell/buycover 相关按 buy 增、sell 减）复算净多头，
+    窗口内出现卖出超过买入时视为流水不完整（可能只取到部分历史），不据此判定不一致。
+
+    参数 | Parameters:
+        ledger_long_qty: 账本快照中的多头持仓。
+        trades: 成交流水列表，每笔含 side/qty。
+        tolerance: 允许的绝对差异。
+
+    返回 | Returns:
+        LedgerConsistencyReport: 一致性结论与差异明细。
+    """
+    ledger_qty = float(ledger_long_qty)
+    items = [item for item in (trades or []) if isinstance(item, dict)]  # 过滤异常项 | Drop malformed rows
+    qty = 0.0  # 复算多头 | Replayed long
+    oversold = False  # 卖出超持仓（窗口不完整）| Sell beyond holdings
+    for item in items:  # 逐笔复算 | Replay each fill
+        side = str(item.get("side") or "")  # 方向 | Side
+        fill_qty = float(item.get("qty") or 0.0)  # 数量 | Quantity
+        if fill_qty <= 0:  # 无效数量跳过 | Skip invalid
+            continue
+        # buy 增仓；sell 减仓。sellshort/buycover 属空头方向，不计入多头复算。
+        if side == "buy":  # 开多/加多 | Long entry/add
+            qty += fill_qty
+        elif side == "sell":  # 平多 | Long exit
+            if fill_qty > qty + tolerance:  # 卖出超过持仓，说明窗口被截断 | Truncated window
+                oversold = True  # 标记不完整 | Mark incomplete
+            qty = max(0.0, qty - fill_qty)  # 扣减持仓，不为负 | Reduce, floor at zero
+    delta = ledger_qty - qty  # 账本 - 复算 | Ledger minus replay
+    if not items or oversold:  # 无流水或窗口不完整 | No flows or incomplete window
+        return LedgerConsistencyReport(
+            consistent=True,  # 无法判定，不误报 | Cannot judge; do not false-alarm
+            ledger_qty=ledger_qty,
+            replay_qty=qty,
+            qty_delta=delta,
+            replay_complete=False,
+            message="成交流水为空或窗口不完整，跳过模拟盘一致性判定",
+        )
+    if abs(delta) <= tolerance:  # 一致 | Consistent
+        return LedgerConsistencyReport(
+            consistent=True,
+            ledger_qty=ledger_qty,
+            replay_qty=qty,
+            qty_delta=0.0,
+            replay_complete=True,
+            message="模拟盘账本与成交流水一致",
+        )
+    return LedgerConsistencyReport(
+        consistent=False,
+        ledger_qty=ledger_qty,
+        replay_qty=qty,
+        qty_delta=delta,
+        replay_complete=True,
+        message=(
+            f"模拟盘账本与成交流水不一致：账本 {ledger_qty:g} / 复算 {qty:g}，"
+            f"差额 {delta:g}；可能是崩溃丢流水或重复记账，建议人工核对"
+        ),
+    )

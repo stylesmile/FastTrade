@@ -313,6 +313,17 @@ async def create_live(
     """创建实时策略实例。"""
     model = MARKET_MODELS[market_key]["live"]
     user_id = getattr(getattr(auth, "user", None), "id", None)
+    # 实例名查重（审计 U5）：与 web3 一致，按 (市场, 模式, 名称) 在未删除记录中查重，
+    # 避免同名实例导致误启动/误删除。不同模式（paper/live）允许同名。
+    duplicated = await db.execute(
+        select(model.id).where(
+            model.name == params.name,
+            model.mode == params.mode,
+            model.is_deleted.is_(False),
+        )
+    )
+    if duplicated.scalar_one_or_none() is not None:  # 已存在同名 | Duplicate name
+        raise CustomException(msg=f"已存在同名{params.mode}实例「{params.name}」，请换一个名称")  # 拒绝 | Reject
     ledger = AccountLedger(
         initial_cash=params.initial_cash,
         fee_rate=params.fee_rate,

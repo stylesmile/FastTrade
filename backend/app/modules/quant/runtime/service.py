@@ -55,6 +55,7 @@ ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger re
 
 from ..execution.account_risk import AccountRiskLimits, evaluate_account_risk  # 导入账户级全局风控（审计 M8）| Import account-level risk
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
+from ..execution.consistency import check_paper_consistency  # 导入模拟盘一致性自检（审计 B7）| Import paper consistency check
 from ..execution.exchange import fetch_api_restrictions, symbol_rules, validate_trading_permissions  # 导入交易对规则、密钥权限查询与校验 | Import venue rules plus key-permission probe and validator
 from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
@@ -696,6 +697,7 @@ async def list_trade_records(
     *,
     strategy_id: int | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> list[QuantTradeRecordModel]:
     """查询实时成交流水。
 
@@ -707,6 +709,7 @@ async def list_trade_records(
         db: 数据库会话 | Async DB session.
         strategy_id: 可选策略 ID 过滤 | Optional strategy id filter.
         limit: 返回数量上限，默认 200 | Max number of rows, default 200.
+        offset: 跳过条数（分页），默认 0 | Rows to skip (pagination), default 0.
 
     返回 | Returns:
         list[QuantTradeRecordModel]: 成交流水列表 | List of trade records.
@@ -714,7 +717,7 @@ async def list_trade_records(
     stmt = select(QuantTradeRecordModel).where(QuantTradeRecordModel.is_deleted.is_(False))  # 构造查询：仅未删除流水 | Build query: non-deleted only
     if strategy_id is not None:  # 若指定策略 ID 则追加过滤 | Append filter when strategy id given
         stmt = stmt.where(QuantTradeRecordModel.strategy_id == strategy_id)  # 按策略 ID 过滤 | Filter by strategy id
-    stmt = stmt.order_by(QuantTradeRecordModel.id.desc()).limit(limit)  # 按 ID 倒序并限制数量 | Order by id desc and limit
+    stmt = stmt.order_by(QuantTradeRecordModel.id.desc()).limit(limit).offset(max(0, int(offset)))  # 按 ID 倒序、分页 | Order by id desc with pagination
     return list((await db.execute(stmt)).scalars().all())  # 执行查询并转为列表返回 | Execute and return as a list
 
 
@@ -1134,6 +1137,28 @@ async def _run_strategy_tick_impl(
         )
     await db.commit()  # 提交账本、结果与流水 | Commit ledger, result and fills
     await db.refresh(obj)  # 刷新实例 | Refresh the instance
+
+    # 模拟盘一致性自检（审计 B7）：模拟盘没有交易所对账兜底，崩溃丢流水会让账本与流水
+    # 一起漂移且无告警。这里用该实例全量流水复算多头持仓，与账本快照比对，不一致则告警。
+    # Paper consistency self-check: no exchange reconciliation exists for paper mode, so replay
+    # the instance's full fill history against the ledger snapshot and warn on drift.
+    if obj.mode == RunMode.PAPER.value:  # 仅模拟盘 | Paper mode only
+        try:  # 自检失败不应影响 tick 结果 | A failed self-check must not break the tick
+            rows = await list_trade_records(db, strategy_id=obj.id, limit=1000)  # 取全量流水（上限 1000）| Fetch fills
+            replay_trades = [
+                {"side": str(getattr(row, "side", "") or ""), "qty": float(getattr(row, "qty", 0.0) or 0.0)}
+                for row in rows
+            ]  # 转成复算输入 | Convert to replay input
+            report = check_paper_consistency(ledger_long_qty=float((obj.account or {}).get("long_qty") or 0.0), trades=replay_trades)  # 一致性校验 | Consistency check
+            if not report.consistent:  # 不一致则告警 | Warn on drift
+                logger.error(f"模拟盘账本一致性告警({obj.symbol} id={obj.id})：{report.message}")  # 记录错误 | Log error
+                # 写回 last_result 让页面可见（commit 后补写，需再提交一次）| Persist to last_result for UI visibility
+                latest = dict(obj.last_result or {})  # 取现有结果 | Current result
+                latest["error"] = (str(latest.get("error") or "") + "；" if latest.get("error") else "") + report.message  # 追加告警 | Append warning
+                obj.last_result = latest  # 写回 | Write back
+                await db.commit()  # 提交告警 | Commit the warning
+        except Exception as exc:  # noqa: BLE001 - 自检异常只告警 | Self-check errors only warn
+            logger.warning(f"模拟盘一致性自检失败(id={obj.id})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
     return result  # 返回本次 tick 结果 | Return the tick result
 
 
