@@ -7,14 +7,14 @@
       type="warning"
       show-icon
       :closable="false"
-      title="实盘风险提示"
-      description="实盘默认以 dry-run 模拟运行，不会真实下单。只有显式关闭 dry-run 并配置币安 API Key/Secret 后才会真实交易；现货不支持做空。请先用模拟盘充分验证策略。"
+      :title="tLive('quantLive.riskTitle')"
+      :description="tLive('quantLive.riskDesc')"
     />
 
     <el-card shadow="never">
       <template #header>
         <div class="flex items-center justify-between">
-          <span class="font-semibold">新建{{ mode === 'paper' ? '模拟盘' : '实盘' }}策略</span>
+          <span class="font-semibold">{{ mode === 'paper' ? tLive('quantLive.createPaper') : tLive('quantLive.createLive') }}</span>
           <span class="text-xs text-gray-500">同一套策略接口，回测/模拟/实盘通用</span>
         </div>
       </template>
@@ -78,7 +78,7 @@
           <span class="ml-2 text-xs text-gray-500">{{ form.dry_run ? '模拟' : '真实下单' }}</span>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="creating" @click="handleCreate">创建</el-button>
+          <el-button type="primary" :loading="creating" @click="handleCreate">{{ tLive('quantLive.btnCreate') }}</el-button>
         </el-form-item>
       </el-form>
       <div v-if="mode === 'live' && !form.dry_run" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
@@ -90,27 +90,27 @@
         </el-form-item>
       </div>
       <div v-if="strategies.length === 0" class="text-xs text-orange-500">
-        未发现策略。请在 user_data/strategies 下添加继承 Strategy 的 .py 文件。
+        {{ tLive('quantLive.noStrategy') }}
       </div>
     </el-card>
 
     <el-card shadow="never">
       <template #header>
         <div class="flex items-center justify-between">
-          <span class="font-semibold">{{ mode === 'paper' ? '模拟盘' : '实盘' }}实例</span>
-          <el-button link type="primary" @click="fetchList">刷新</el-button>
+          <span class="font-semibold">{{ mode === 'paper' ? tLive('quantLive.listPaper') : tLive('quantLive.listLive') }}</span>
+          <el-button link type="primary" @click="fetchList">{{ tLive('quantLive.btnRefresh') }}</el-button>
         </div>
       </template>
       <el-table :data="items" v-loading="listLoading" border stripe size="small">
         <el-table-column prop="id" label="ID" width="64" />
-        <el-table-column prop="name" label="名称" min-width="150" />
-        <el-table-column prop="strategy_name" label="策略" width="150" />
-        <el-table-column prop="symbol" label="交易对" width="100" />
-        <el-table-column prop="interval" label="周期" width="70" />
-        <el-table-column label="杠杆" width="70">
+        <el-table-column prop="name" :label="tLive('quantLive.colName')" min-width="150" />
+        <el-table-column prop="strategy_name" :label="tLive('quantLive.colStrategy')" width="150" />
+        <el-table-column prop="symbol" :label="tLive('quantLive.colSymbol')" width="100" />
+        <el-table-column prop="interval" :label="tLive('quantLive.colInterval')" width="70" />
+        <el-table-column :label="tLive('quantLive.colLeverage')" width="70">
           <template #default="{ row }">{{ formatLeverage(row.leverage) }}</template>
         </el-table-column>
-        <el-table-column label="净值/收益" width="150">
+        <el-table-column :label="tLive('quantLive.colEquity')" width="150">
           <template #default="{ row }">
             <template v-if="row.account">
               <div>{{ formatAmount(row.account.equity) }}</div>
@@ -121,18 +121,18 @@
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column :label="tLive('quantLive.colStatus')" width="90">
           <template #default="{ row }">
             <span :class="statusClass(row.status)">{{ statusText(row.status) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="创建时间" width="160">
+        <el-table-column :label="tLive('quantLive.colCreated')" width="160">
           <template #default="{ row }">
             <!-- 实例建立时间，用于核对策略是何时开始验证的；空值回退为「-」 -->
             <span>{{ formatDateTime(row.created_time) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="最近运行" width="160">
+        <el-table-column :label="tLive('quantLive.colLastRun')" width="160">
           <template #default="{ row }">
             <!-- 优先展示最近一次 tick（含盘中风控心跳），last_tick_time 只记录信号周期 -->
             <div>{{ row.last_result?.tick_time || row.last_tick_time || '-' }}</div>
@@ -145,7 +145,7 @@
             </el-popover>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column :label="tLive('quantLive.colActions')" width="260" fixed="right">
           <template #default="{ row }">
             <el-button
               v-hasPerm="perm('start')"
@@ -154,7 +154,7 @@
               :disabled="row.status === 1"
               @click="handleStart(row)"
             >
-              启动
+              {{ tLive('quantLive.btnStart') }}
             </el-button>
             <el-button
               v-hasPerm="perm('start')"
@@ -163,7 +163,7 @@
               :disabled="row.status === 0"
               @click="handleStop(row)"
             >
-              停止
+              {{ tLive('quantLive.btnStop') }}
             </el-button>
             <el-button
               v-hasPerm="perm('run')"
@@ -172,16 +172,16 @@
               :loading="tickingId === row.id"
               @click="handleTick(row)"
             >
-              运行一次
+              {{ tLive('quantLive.btnRunOnce') }}
             </el-button>
-            <el-button link @click="handleSelect(row)">详情</el-button>
+            <el-button link @click="handleSelect(row)">{{ tLive('quantLive.btnDetail') }}</el-button>
             <el-button
               v-hasPerm="perm('update')"
               link
               type="primary"
               @click="handleEdit(row)"
             >
-              编辑
+              {{ tLive('quantLive.btnEdit') }}
             </el-button>
             <el-button
               v-hasPerm="perm('update')"
@@ -189,7 +189,7 @@
               type="danger"
               @click="handleFlatten(row)"
             >
-              一键平仓
+              {{ tLive('quantLive.btnFlatten') }}
             </el-button>
             <el-button
               v-hasPerm="perm('update')"
@@ -197,9 +197,9 @@
               type="warning"
               @click="handleResetRisk(row)"
             >
-              解除熔断
+              {{ tLive('quantLive.btnResetRisk') }}
             </el-button>
-            <el-button v-hasPerm="perm('delete')" link type="danger" @click="handleDelete(row)">删除</el-button>
+            <el-button v-hasPerm="perm('delete')" link type="danger" @click="handleDelete(row)">{{ tLive('quantLive.btnDelete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -262,7 +262,7 @@
         </div>
       </div>
       <div class="flex items-center justify-between mb-1">
-        <div class="text-xs text-gray-500">成交流水（第 {{ tradePage + 1 }} 页，每页 {{ tradePageSize }} 条）</div>
+        <div class="text-xs text-gray-500">{{ tLive('quantLive.trades') }}（第 {{ tradePage + 1 }} 页，每页 {{ tradePageSize }} 条）</div>
         <div class="flex items-center gap-1">
           <el-button size="small" :disabled="tradePage === 0" @click="prevTradePage">上一页</el-button>
           <el-button size="small" :disabled="trades.length < tradePageSize" @click="nextTradePage">下一页</el-button>
@@ -325,6 +325,10 @@ import QuantLiveAPI, {
 import { QuantBacktestAPI, type QuantStrategyTable } from "@api/module_quant/backtest.ts";
 import { formatDateTime } from "@utils/common";
 import { recallDetailId, rememberDetailId } from "./detailPersistence.ts";
+import { useQuantLiveI18n } from "./useQuantLiveI18n.ts";
+
+/** 模拟盘/实盘面板文案（审计 U13）：核心标题、风险提示与按钮走 i18n，中英成对。 */
+const tLive = useQuantLiveI18n();
 
 const props = defineProps<{ mode: "paper" | "live" }>();
 
