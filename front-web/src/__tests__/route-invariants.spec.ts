@@ -1,3 +1,6 @@
+// @vitest-environment node
+// 本用例用 node:fs 读取路由源码做结构校验，不需要 DOM；用 node 环境避免 jsdom 下
+// 「No such built-in module: node:」的解析失败。
 /**
  * 路由不变量守卫
  *
