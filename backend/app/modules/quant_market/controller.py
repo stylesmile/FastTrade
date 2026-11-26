@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit
+from app.core.exceptions import CustomException
 from app.core.router_class import OperationLogRoute
 
 from . import service
+from .model import MARKET_MODELS
 from .schema import (
     MarketBacktestCreateSchema,
     MarketBacktestOutSchema,
@@ -145,6 +147,16 @@ def build_router(market_key: str, label: str) -> APIRouter:
         auth: Annotated[AuthSchema, Security(AuthPermission(live_perms))],
         db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
     ):
+        # 按模式校验权限（与 web3 一致）：驱动 live 实例需要 live 权限，
+        # 仅持有 paper 权限的用户不能操作 live 实例，避免权限错位越权。
+        obj_row = await db.get(MARKET_MODELS[market_key]["live"], strategy_id)  # 取实例判断 mode
+        if obj_row is None or obj_row.is_deleted:  # 实例不存在 | Instance missing
+            raise CustomException(msg="实时策略实例不存在")
+        user = getattr(auth, "user", None)  # 当前用户 | Current user
+        if obj_row.mode == "live" and user is not None and not bool(getattr(user, "is_superuser", False)):
+            perms = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())
+            if f"{perm}:live:query" not in perms and "*:*:*" not in perms:
+                raise CustomException(msg=f"无权限对 live 实例执行 tick（需要 {perm}:live:query）")
         # service.run_tick 内部自行 commit + refresh，须用不带外层 begin() 的会话。
         obj = await service.run_tick(market_key, strategy_id, data, db=db)
         return SuccessResponse(data=live_out(obj), msg="tick 完成")

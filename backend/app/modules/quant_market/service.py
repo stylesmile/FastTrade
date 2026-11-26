@@ -315,6 +315,15 @@ async def create_live(
     auth: AuthSchema | None = None,
 ) -> Any:
     """创建实时策略实例。"""
+    # 柜台"假实盘"护栏：XTPBroker/CTPBroker 目前只是 SimulatedBroker 空壳，未接真实 SDK，
+    # run_tick 无条件走本地虚拟撮合。若允许创建 mode=live 且 dry_run=False 的实例，
+    # 用户会误以为在真实报单、实际全是虚拟成交（且无真实资金校验/回报/对账）。
+    # 这里 fail-closed 拒绝：接入真实 SDK 后需同步放开此护栏。
+    if params.mode == "live" and not params.dry_run:  # 要求真实下单 | Real orders requested
+        raise CustomException(
+            msg=f"{market_key} 柜台尚未接入真实 SDK，不支持关闭 dry-run 的真实下单；"
+                f"请使用 paper 实例或保持 dry_run=True（本地模拟验证）"
+        )  # 明确拒绝，避免误导 | Fail closed
     model = MARKET_MODELS[market_key]["live"]
     user_id = getattr(getattr(auth, "user", None), "id", None)
     # 实例名查重（审计 U5）：与 web3 一致，按 (市场, 模式, 名称) 在未删除记录中查重，
@@ -441,6 +450,7 @@ async def run_tick(
         interval=obj.interval,
         candles=candles,
         allow_short=bool(obj.allow_short),
+        execution_price=price,  # CSV 历史末根已收盘，显式给成交价走事件驱动路径，避免 stale_bar 跳过交易
     )
     result_dict = result.to_dict()
     if result.error:
