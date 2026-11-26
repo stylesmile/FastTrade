@@ -114,7 +114,11 @@ describe("AddWatchlistModal", () => {
   });
 
   it("选中并确定时调用添加接口并派发 added", async () => {
-    const wrapper = mountModal();
+    // el-dialog 通过 teleport 渲染，VTU 的 wrapper.emitted() 捕获不到 setup 内派发的自定义事件；
+    // 通过 onXxx props 直接挂监听器（Vue emit 的底层机制）验证事件契约。
+    const addedSpy = vi.fn();
+    const closeSpy = vi.fn();
+    const wrapper = mountModal({ onAdded: addedSpy, onClose: closeSpy });
     await flushPromises();
     const row = $("button.watchlist-result") as HTMLButtonElement;
     await row.click();
@@ -124,8 +128,8 @@ describe("AddWatchlistModal", () => {
     await confirmBtn!.click();
     await flushPromises();
     expect(addWatchlist).toHaveBeenCalledWith({ market: "crypto", symbol: "BTC/USDT", name: "Bitcoin" });
-    expect(wrapper.emitted("added")).toBeTruthy();
-    expect(wrapper.emitted("close")).toBeTruthy();
+    expect(addedSpy).toHaveBeenCalledWith({ market: "crypto", symbol: "BTC/USDT", name: "Bitcoin" });
+    expect(closeSpy).toHaveBeenCalled();
     wrapper.unmount();
   });
 });
