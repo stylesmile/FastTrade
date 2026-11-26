@@ -62,6 +62,9 @@ postgres = [
 sqlite = [
     "aiosqlite==0.22.1",
 ]
+# CTP/SimNow 期货仿真：CTP SDK 为可选依赖，不在此声明（部分 Python 版本/镜像源无 wheel）。
+# 需要连接 CTP/SimNow 时按 docs/quant/16-CTP-SimNow接入.md 手动安装 openctp-ctpapi；
+# 不安装也能用本地模拟柜台，不影响其余功能。gateway 层惰性导入 SDK。
 # 一个进程同时支持三种库（体积最大，适合本地开发）
 all-db = [
     "aiomysql>=0.2.0",
