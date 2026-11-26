@@ -253,6 +253,10 @@
         <div v-if="current.last_result.fill_basis" class="text-xs text-gray-500 mt-1">
           成交口径：{{ fillBasisText(current.last_result.fill_basis) }}
         </div>
+        <!-- 被拒订单（审计 U6）：策略下单被账本/交易过滤器拒绝时的摘要 -->
+        <div v-if="rejectedRows.length" class="text-xs text-red-500 mt-1">
+          被拒订单（{{ rejectedRows.length }} 笔）：{{ rejectedRows.join("、") }}
+        </div>
       </div>
       <div class="text-xs text-gray-500 mb-1">成交流水（最近 {{ trades.length }} 条）</div>
       <el-table :data="trades" border stripe size="small" max-height="300">
@@ -331,6 +335,12 @@ const trades = ref<QuantLiveTradeRecord[]>([]);
 const unfilledRows = computed<Array<Record<string, unknown>>>(() => {
   const rows = current.value?.last_result?.unfilled;
   return Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+});
+
+/** 被拒订单（审计 U6）：后端 rejected 列表，此前前端完全不展示。 */
+const rejectedRows = computed<string[]>(() => {
+  const rows = current.value?.last_result?.rejected;
+  return Array.isArray(rows) ? rows.filter(Boolean) : [];
 });
 
 /** 成交口径文案（审计 F5）。 */
@@ -444,6 +454,18 @@ const handleStart = async (row: LiveRow) => {
 };
 
 const handleStop = async (row: LiveRow) => {
+  // 实盘真单实例停止后风控立即失效，敞口裸奔；停止前二次确认（审计 U12/F14）。
+  if (needsRealTradeConfirm(row)) {
+    try {
+      await ElMessageBox.confirm(
+        `实例「${row.name}」已关闭 dry-run。停止后止损与熔断将不再评估，若仍有持仓将以真实资金裸奔，确认停止？`,
+        "实盘停止确认",
+        { type: "warning", confirmButtonText: "确认停止", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   await QuantLiveAPI.stop(row.id);
   // 停止后风控随之失效；若后端提示仍有持仓，必须显式告知用户敞口未平
   ElMessage.warning("已停止；若仍有持仓，止损与熔断将不再评估，请及时平仓");
@@ -468,7 +490,10 @@ const handleTick = async (row: LiveRow) => {
     if (res?.data?.error) ElMessage.error(`运行异常：${res.data.error}`);
     else ElMessage.success("运行完成");
     await fetchList();
-    if (current.value?.id === row.id) await loadTrades(row.id);
+    // 运行一次可能产生新成交：只要详情卡片展示的是该实例就刷新流水（审计 U9）。
+    if (current.value?.id === row.id) {
+      await handleSelect(row);
+    }
   } finally {
     tickingId.value = null;
   }
@@ -549,7 +574,8 @@ const handleEditSubmit = async () => {
   }
 };
 
-/** 一键平仓（审计 F4）：立即市价平掉全部持仓，需强确认。 */const handleFlatten = async (row: LiveRow) => {
+/** 一键平仓（审计 F4）：立即市价平掉全部持仓，需强确认。 */
+const handleFlatten = async (row: LiveRow) => {
   const realTrade = needsRealTradeConfirm(row);
   try {
     await ElMessageBox.confirm(
