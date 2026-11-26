@@ -29,6 +29,7 @@ from app.core.logger import logger  # 导入项目日志器（待补队列丢弃
 
 from ..strategy.trading_base import apply_slippage as _apply_slippage  # 复用共享滑点定价函数 | Reuse the shared slippage pricing helper
 from .fee_model import FeeSchedule, action_from_reason  # 导入分层费用模型（开/平/平今 + maker/taker）| Import the layered fee model
+from .funding import settle_funding  # 导入资金费结算（审计 B2）| Import funding settlement
 from .risk import RiskSettings, gap_fill_price, long_stop_price, short_stop_price  # 导入风控规则 | Import risk rules
 
 # 杠杆取值范围：1 倍等价于现货全额，125 倍是币安 U 本位合约的常见上限
@@ -217,6 +218,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         self.short_proceeds = 0.0  # 初始化空头均价所得为 0 | Init average short proceeds to 0
         self.realized_pnl = 0.0  # 初始化累计已实现盈亏为 0 | Init cumulative realized PnL to 0
         self.total_fee = 0.0  # 初始化累计手续费为 0 | Init cumulative total fee to 0
+        self.total_funding = 0.0  # 累计资金费净支出（审计 B2），正数为支出 | Cumulative net funding paid (positive = outflow)
         self.turnover = 0.0  # 累计成交额（滑点成本估算用）| Cumulative traded notional
         self.fee_schedule = fee_schedule  # 分层费率表；None 时用标量 | Layered fee schedule; None falls back to the scalar
         # 风控状态：持仓期极值用于移动止损，净值峰值用于回撤熔断
@@ -390,6 +392,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             "short_proceeds": self.short_proceeds,  # 空头均价所得 | Average short proceeds
             "realized_pnl": self.realized_pnl,  # 累计已实现盈亏 | Cumulative realized PnL
             "total_fee": self.total_fee,  # 累计手续费 | Cumulative total fee
+            "total_funding": self.total_funding,  # 累计资金费净支出（审计 B2）| Cumulative funding paid
             "turnover": self.turnover,  # 累计成交额 | Cumulative traded notional
             # 有价格时按市价计净值；无价格时回退初始资金（创建时无持仓，净值等于本金），
             # 避免落库 equity=0 导致前端把每个实例都显示成 -100%。
@@ -452,6 +455,7 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         ledger.short_proceeds = float(data.get("short_proceeds", 0.0))  # 恢复空头所得，缺失为 0 | Restore short proceeds, default 0
         ledger.realized_pnl = float(data.get("realized_pnl", 0.0))  # 恢复已实现盈亏，缺失为 0 | Restore realized PnL, default 0
         ledger.total_fee = float(data.get("total_fee", 0.0))  # 恢复累计手续费，缺失为 0 | Restore total fee, default 0
+        ledger.total_funding = float(data.get("total_funding", 0.0))  # 恢复累计资金费，缺失为 0（向前兼容）| Restore funding, default 0
         ledger.turnover = float(data.get("turnover", 0.0))  # 恢复累计成交额 | Restore cumulative notional
         ledger.long_peak = float(data.get("long_peak", 0.0))  # 恢复多头持仓期最高价 | Restore the long holding peak
         ledger.short_trough = float(data.get("short_trough", 0.0))  # 恢复空头持仓期最低价 | Restore the short holding trough
@@ -689,6 +693,26 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             order_id=str(order.exchange_order_id or ""),  # 交易所单号（审计 M17）| Exchange order id
         )
 
+    def apply_funding(self, *, price: float, rate: float) -> float:
+        """按当前持仓与资金费率结算一次资金费，净支出从现金扣除（审计 B2）。
+
+        正费率：多头付、空头收；负费率反之。费率由调用方按交易所 fundingRate 传入，
+        本方法不内置费率源（避免影响历史回测的可复现性），rate=0 表示本周期无费用。
+
+        参数 | Parameters:
+        - price (float): 结算标记价格 | Mark price for settlement.
+        - rate (float): 本次结算费率，正值多头付、空头收 | Funding rate; positive = longs pay.
+
+        返回 | Returns:
+        - float: 账户净支出（正数为净流出，负数为净流入）| Net payment (positive = outflow).
+        """
+        if price <= 0 or rate == 0 or (self.long_qty <= 0 and self.short_qty <= 0):  # 无费用可结算 | Nothing to settle
+            return 0.0  # 不改变任何状态 | Leave state untouched
+        settlement = settle_funding(long_qty=self.long_qty, short_qty=self.short_qty, price=price, rate=rate)  # 计算净额 | Compute net
+        net = settlement.net_payment  # 账户净支出 | Net payment
+        self.cash -= net  # 多头付则现金减少、空头收则增加 | Debit when net positive, credit when negative
+        self.total_funding += net  # 累计净支出 | Accumulate net funding
+        return net  # 返回本次净额 | Return the net payment
 
     def mark(  # 用最新行情更新风控状态 | Update risk state with the latest market data
         self,

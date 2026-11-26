@@ -53,7 +53,13 @@ class Executor(Protocol):  # 执行器协议 | Executor protocol
     - snapshot: 返回可持久化状态 | Return persistable state.
     """
 
-    async def execute(self, order: OrderRequest, price: float, depth: tuple[float, float] | None = None) -> Fill | None:  # 异步执行订单 | Execute an order asynchronously
+    async def execute(  # 异步执行订单 | Execute an order asynchronously
+        self,  # 实例自身 | Instance reference
+        order: OrderRequest,  # 下单请求 | Order request
+        price: float,  # 执行参考价格 | Reference execution price
+        depth: tuple[float, float] | None = None,  # (买一量, 卖一量) 盘口深度 | Top-of-book depth
+        depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,  # 多档盘口（审计 B1）| Multi-level book
+    ) -> Fill | None:  # 成交记录或被拒时的 None | Fill or None when rejected
         """执行一笔订单，返回成交记录；被拒绝时返回 None | Execute an order, return Fill or None when rejected.
 
         参数 | Parameters:
@@ -61,6 +67,8 @@ class Executor(Protocol):  # 执行器协议 | Executor protocol
         - price (float): 执行参考价格 | Reference execution price.
         - depth (tuple[float, float] | None): (买一量, 卖一量) 盘口深度，None 表示不限制
           | (bid size, ask size) top-of-book depth, None means unconstrained.
+        - depth_levels: 可选的 (买档, 卖档) 多档盘口，用于逐档撮合（审计 B1）
+          | Optional (bids, asks) multi-level book for walking (audit B1).
 
         返回 | Returns:
         - Fill | None: 成交记录或被拒时的 None | Fill record, or None when rejected.
@@ -228,11 +236,13 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     last_signal_bar: str = "",  # 上次已处理的信号 bar（幂等，避免重复处理同一根）| Last processed signal bar for idempotency
     execution_price: float | None = None,  # 事件驱动路径的成交价（新 bar 开盘价）| Fill price for the event-driven path (new bar open)
     depth: tuple[float, float] | None = None,  # (买一量, 卖一量) 盘口深度 | (bid size, ask size) top-of-book depth
+    depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,  # 多档 (买档, 卖档)（审计 B1）| Multi-level book
     risk_only: bool = False,  # 只跑风控、不跑策略（盘中 1 分钟风控检查）| Run risk only, no strategy (intra-bar 1m risk check)
     fill_basis_hint: str = "",  # 行情流给出的成交价口径（next_open/mid_fallback）| Basis reported by the stream
     spread_ratio: float = 0.0,  # 半价差比例；mid_fallback 时买加卖减以吃掉点差 | Half-spread applied to mid-based fills
     min_notional: float = 0.0,  # 交易所最小名义额（计价币），0 表示不约束 | Venue minimum notional, 0 disables
     entries_blocked: bool = False,  # 是否禁止开仓（对账失败等 fail-closed 场景）| Block entries (fail-closed)
+    funding_rate: float = 0.0,  # 本次资金费率（审计 B2），0 表示不结算；正多头付、负空头付 | Funding rate for this tick
 ) -> TickResult:  # 返回本次 tick 的结果 | Return this tick's result
     """执行一次策略 tick | Execute one strategy tick.
 
@@ -319,6 +329,12 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     if len(signal_window) < 2:  # 信号窗口至少两根才能算指标 | At least two bars are needed for indicators
         raise CustomException(msg="K 线不足，至少需要 2 根才能运行策略")  # 抛出数据不足异常 | Raise insufficient-data error
 
+    # 资金费结算（审计 B2）：调用方按需传入 funding_rate（如交易所每 8h 结算时），
+    # 在成交价上按当前持仓结算净额并从现金扣除。rate=0 时无副作用，历史行为不变。
+    # Funding settlement: callers pass the rate on settlement boundaries; rate=0 is a no-op.
+    if funding_rate:  # 有资金费率才结算 | Settle only when a rate is supplied
+        ledger.apply_funding(price=price, rate=funding_rate)  # 结算并扣减现金 | Settle and debit cash
+
     # 3) 风控优先：用**最近一根已收盘** K 线的完整区间更新极值与判定止损。
     #    不能沿用正在形成那根的区间——它刚开盘时 low≈high≈open，等于只检查了跳空，
     #    盘中触及止损的情况会被静默漏掉（回测用整根 low/high，会正常止损）。
@@ -380,7 +396,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
             if depth is not None and float(risk_order.qty) > 0:  # 有盘口才可能被裁剪 | Only depth-capped when a book exists
                 risk_available = float(depth[1] if risk_buys else depth[0])  # 买吃卖一、卖吃买一 | Buys hit the ask, sells the bid
                 risk_short = max(0.0, float(risk_order.qty) - max(0.0, risk_available))  # 超出流动性的部分 | Excess over available liquidity
-            risk_fill = await executor.execute(risk_order, risk_fill_price, depth)  # 立即撮合强平单（带深度约束）| Fill the forced exit immediately with depth
+            risk_fill = await executor.execute(risk_order, risk_fill_price, depth, depth_levels)  # 立即撮合强平单（带深度约束）| Fill the forced exit immediately with depth
             if risk_fill is not None:  # 成交则记录 | Record on success
                 fills.append(risk_fill)  # 追加成交记录 | Append the fill
             if risk_short > 1e-12:  # 只平掉一部分时必须留痕 | A partial exit must always be visible
@@ -434,7 +450,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     if mode_value == RunMode.PAPER.value and ledger.remainders:  # 仅模拟盘补成交（实盘不能凭空重发市价单）| Paper only: never re-send a live market order blindly
         for carry in ledger.take_remainders():  # 取出并清空待补队列 | Drain the retry queue
             try:  # 单笔失败不影响其余补单 | One failure must not block the rest
-                carry_fill = await executor.execute(carry, price, depth)  # 按本次价格重试 | Retry at this tick's price
+                carry_fill = await executor.execute(carry, price, depth, depth_levels)  # 按本次价格重试 | Retry at this tick's price
             except Exception as exc:  # noqa: BLE001 - 补成交异常只记录 | Log retry errors only
                 logger.warning(f"补成交失败({carry.side})：{type(exc).__name__}: {exc}")  # 记录补成交异常 | Log the retry error
                 _track_remainder(carry)  # 异常时保留，不能把剩余量丢掉 | Keep it: an exception must not drop the remainder
@@ -556,7 +572,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
             if depth is not None and fill_qty > 0:  # 有盘口深度才可能被裁剪 | Only depth-capped when a book exists
                 available = float(depth[1] if is_buy_side else depth[0])  # 买吃卖一、卖吃买一 | Buys hit the ask, sells the bid
                 depth_short = max(0.0, fill_qty - max(0.0, available))  # 超出可得流动性的部分 | Excess over available liquidity
-            fill = await executor.execute(sized, order_price, depth)  # 调用执行器异步撮合该订单（带深度约束）| Await executor to fill this order with depth
+            fill = await executor.execute(sized, order_price, depth, depth_levels)  # 调用执行器异步撮合该订单（带深度约束）| Await executor to fill this order with depth
             if fill is not None:  # 成交成功时记录 | Record when fill succeeded
                 fills.append(fill)  # 追加成交记录 | Append fill record
             if depth_short > 1e-12:  # 存在深度差额时记账 | Book the shortfall when present
@@ -617,20 +633,34 @@ class PaperExecutor:  # 模拟盘执行器 | Paper trading executor
     - fee_rate: 手续费率（传给账本）| Fee rate passed to ledger.
     """
 
-    def __init__(self, ledger: AccountLedger, fee_rate: float = 0.001) -> None:  # 初始化模拟执行器 | Initialize paper executor
+    def __init__(  # 初始化模拟执行器 | Initialize paper executor
+        self,  # 实例自身 | Instance reference
+        ledger: AccountLedger,  # 账户账本 | Account ledger
+        fee_rate: float = 0.001,  # 手续费率 | Fee rate
+        require_depth: bool = False,  # 无盘口时开仓是否保守挂起（审计 B6）；默认 False 兼容历史 | Require book for entries
+    ) -> None:  # 构造器不返回显式值 | Constructor returns no explicit value
         """初始化模拟执行器 | Initialize the paper executor.
 
         参数 | Parameters:
         - ledger (AccountLedger): 账户账本 | Account ledger.
         - fee_rate (float): 手续费率 | Fee rate.
+        - require_depth (bool): 为 True 且无盘口时开仓单留待下一 tick，平仓/止损仍放行（审计 B6）
+          | When True, entries without a book are deferred; exits always proceed.
 
         返回 | Returns:
         - None: 构造器不返回显式值 | Constructor returns no explicit value.
         """
         self.ledger = ledger  # 保存账本引用 | Store ledger reference
         self.fee_rate = fee_rate  # 保存手续费率 | Store fee rate
+        self.require_depth = require_depth  # 无盘口开仓保守开关 | Conservative no-book entry flag
 
-    async def execute(self, order: OrderRequest, price: float, depth: tuple[float, float] | None = None) -> Fill | None:  # 本地虚拟撮合 | Fill virtually on local ledger
+    async def execute(  # 本地虚拟撮合 | Fill virtually on local ledger
+        self,  # 实例自身 | Instance reference
+        order: OrderRequest,  # 下单请求 | Order request
+        price: float,  # 最新价 | Latest price
+        depth: tuple[float, float] | None = None,  # (买一量, 卖一量) L1 深度 | L1 depth
+        depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,  # 多档 (买档, 卖档) | Multi-level (bids, asks)
+    ) -> Fill | None:  # 成交记录或未成交 | Fill or None
         """本地虚拟撮合 | Fill virtually on the local ledger.
 
         参数 | Parameters:
@@ -638,10 +668,37 @@ class PaperExecutor:  # 模拟盘执行器 | Paper trading executor
         - price (float): 最新价 | Latest price.
         - depth (tuple[float, float] | None): (买一量, 卖一量)，用于给成交量设上限
           | (bid size, ask size) used to cap the fill size.
+        - depth_levels (tuple | None): 可选的 (买档列表, 卖档列表)，每档为 (价格, 数量)，
+          买档按价格降序、卖档按升序。提供时用 :func:`walk_book_fill` 逐档吃单，
+          成交价为加权均价（审计 B1）；未提供时退回 L1 单一价（保持历史口径与回测一致）。
+          | Optional (bid levels, ask levels); each level is (price, size). When supplied,
+          walk the book for a volume-weighted fill price (audit B1); otherwise fall back to
+          the legacy L1 single-price fill so backtest parity is preserved.
 
         返回 | Returns:
         - Fill | None: 成交记录或未成交 | Fill record or None.
         """
+        # 盘口缺失保守处理（审计 B6）：require_depth 开启且无盘口时，开仓单留待下一 tick，
+        # 不按"无约束"满量成交；平仓/止损仍放行，保证敞口能收敛。
+        # Conservative no-book handling: defer entries when a book is required but absent;
+        # exits always proceed so risk can unwind.
+        if self.require_depth and depth is None and depth_levels is None:  # 要求盘口但无盘口 | Book required but absent
+            _is_exit = order.side in {"sell", "buycover"} and order.reason not in {"entry_long", "entry_short"}
+            if not _is_exit:  # 开仓单挂起 | Defer entries
+                self.ledger.add_remainder(_replace_qty(order, float(order.qty)))  # 留待下一 tick | Retry next tick
+                return None  # 本次不成交 | No fill this tick
+        # 多档撮合（审计 B1）：按成交方向选档并逐档吃单，得到加权均价与可成交量。
+        # 买入吃卖档、卖出吃买档；无数据或无法成交时退回 L1 口径。
+        # Multi-level fill: walk the matching side for a weighted price and fillable quantity.
+        if depth_levels is not None:  # 有多档数据 | Multi-level data available
+            bids, asks = depth_levels  # 买档、卖档 | Bid and ask levels
+            levels = asks if order.side in {"buy", "buycover"} else bids  # 买吃卖、卖吃买 | Buys lift asks, sells hit bids
+            walked = walk_book_fill(float(order.qty), levels)  # 逐档吃单 | Walk levels
+            if walked is None:  # 多档无流动性 | No multi-level liquidity
+                return None  # 无法成交 | No fill
+            fill_price, fill_qty = walked  # 加权均价与成交量 | Weighted price and filled qty
+            capped = _replace_qty(order, fill_qty)  # 用多档成交量构造订单 | Build order with the walked quantity
+            return self.ledger.execute(capped, fill_price, timestamp=datetime.now(UTC).isoformat())  # 按加权均价记账 | Book at weighted price
         qty = _cap_by_depth(order, depth)  # 按盘口深度裁剪数量 | Cap the quantity by book depth
         if qty is None:  # 深度不足，视为无法成交 | Not enough depth: treat as unfilled
             return None  # 返回未成交 | Return no fill
@@ -703,7 +760,13 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
 
             self._client = BinanceOrderClient(api_key, api_secret)  # 用密钥构造下单客户端 | Build order client with credentials
 
-    async def execute(self, order: OrderRequest, price: float, depth: tuple[float, float] | None = None) -> Fill | None:  # 执行订单 | Execute an order
+    async def execute(  # 执行订单 | Execute an order
+        self,  # 实例自身 | Instance reference
+        order: OrderRequest,  # 下单请求 | Order request
+        price: float,  # 最新价/回落价 | Latest/fallback price
+        depth: tuple[float, float] | None = None,  # (买一量, 卖一量) L1 深度 | L1 depth
+        depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,  # 多档盘口（仅 dry_run 本地撮合用）| Multi-level book (dry_run only)
+    ) -> Fill | None:  # 成交记录或未成交 | Fill or None
         """执行订单：dry_run 走本地撮合，真实模式先下单再记账 | Execute order: dry-run fills locally, real mode orders then books.
 
         参数 | Parameters:
@@ -841,6 +904,16 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         # books are exactly when unlimited liquidity must not be assumed; paper mode should be
         # conservative too, otherwise it systematically overstates strategy capacity.
         _paper_exit = order.side in {"sell", "buycover"} and order.reason not in {"entry_long", "entry_short"}
+        # dry_run 下的多档撮合（审计 B1）：与 PaperExecutor 一致，逐档吃单取加权均价。
+        # 真实下单不经过此处（交易所自身撮合），只有 dry_run/无客户端时走本地账本。
+        if depth_levels is not None:  # 有多档数据 | Multi-level data available
+            bids, asks = depth_levels  # 买档、卖档 | Bid and ask levels
+            levels = asks if order.side in {"buy", "buycover"} else bids  # 买吃卖、卖吃买 | Buys lift asks
+            walked = walk_book_fill(float(order.qty), levels)  # 逐档吃单 | Walk levels
+            if walked is None:  # 多档无流动性 | No liquidity
+                return None  # 不成交 | No fill
+            fill_price, fill_qty = walked  # 加权均价与成交量 | Weighted price and qty
+            return self.ledger.execute(_replace_qty(order, fill_qty), fill_price, timestamp=datetime.now(UTC).isoformat())
         if depth is None and not _paper_exit:  # 无盘口且为开仓单 | No book and this is an entry
             self.ledger.add_remainder(_replace_qty(order, float(order.qty)))  # 留待下次补成交 | Retry on a later tick
             return None  # 本次不成交 | Do not fill this time

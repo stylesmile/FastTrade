@@ -75,6 +75,21 @@ class Quote:  # 最优买卖价快照（L1 盘口）| Best bid/ask snapshot (L1 
     ask: float  # 卖一价 | Best ask price
     ask_qty: float  # 卖一量 | Best ask quantity
     updated_at: float  # 本地接收时刻 | Local receive timestamp
+    # 多档盘口（审计 B1）：(买档列表, 卖档列表)，每档 (价格, 数量)；买档降序、卖档升序。
+    # 缺省为空时退回 L1 单一价成交，保持与回测的历史 parity 口径。
+    # Multi-level book (audit B1): (bid levels, ask levels); empty means legacy L1 fill.
+    bid_levels: tuple[tuple[float, float], ...] = ()  # 买档（价格降序）| Bid levels (descending)
+    ask_levels: tuple[tuple[float, float], ...] = ()  # 卖档（价格升序）| Ask levels (ascending)
+
+    def depth_levels(self) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
+        """返回多档数据供逐档撮合；无多档时返回 None（审计 B1）。
+
+        返回 | Returns:
+        - tuple | None: (买档, 卖档)；任一侧为空则无多档数据 | (bids, asks), or None when unavailable.
+        """
+        if not self.bid_levels or not self.ask_levels:  # 缺任一侧 | Missing either side
+            return None  # 无多档数据 | No multi-level data
+        return list(self.bid_levels), list(self.ask_levels)  # 返回副本避免调用方修改冻结对象 | Return copies
 
     @property  # 只读属性 | Read-only property
     def mid(self) -> float:  # 中间价 | Mid price
@@ -309,6 +324,9 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
         self._backfill = backfill or (lambda symbol, interval, limit: fetch_klines_async(symbol, interval, limit=limit))  # 默认走 REST | Default to REST
         self._series: dict[tuple[str, str], _Series] = {}  # 序列缓存 | Series cache
         self._quotes: dict[str, Quote] = {}  # 盘口缓存 | Quote cache
+        # 多档盘口缓存（审计 B1）：symbol -> (买档, 卖档, 本地接收时刻)，由 @depth5 推送更新。
+        # Multi-level book cache, updated by @depth5 pushes.
+        self._depth_levels: dict[str, tuple[tuple[tuple[float, float], ...], tuple[tuple[float, float], ...], float]] = {}
         self._refs: dict[tuple[str, str], int] = {}  # 订阅引用计数 | Subscription refcounts
         self._task: asyncio.Task | None = None  # 收包任务 | Pump task
         self._ws: Any = None  # 当前连接对象 | Current connection object
@@ -445,7 +463,7 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
         if not first:  # 非首次订阅无需重复发送 | Nothing more to do for later subscribers
             return  # 直接返回 | Return early
         if self.is_connected():  # 已连接则立即订阅 | Subscribe immediately when connected
-            await self._send({"method": "SUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker"]})  # 发送订阅 | Send SUBSCRIBE
+            await self._send({"method": "SUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker", f"{key[0].lower()}@depth5"]})  # 发送订阅（含多档深度，审计 B1）| Send SUBSCRIBE incl. depth5
         await self._seed(key)  # REST 回补历史 | Backfill history via REST
 
     async def unsubscribe(self, symbol: str, interval: str) -> None:  # 退订 | Unsubscribe
@@ -469,7 +487,7 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
                 self._refs[key] = count - 1  # 引用 -1 | Decrement
                 last = False  # 无需退订 | No real unsubscribe
         if last and self.is_connected():  # 真正退订且已连接 | Real unsubscribe on a live socket
-            await self._send({"method": "UNSUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker"]})  # 发送退订 | Send UNSUBSCRIBE
+            await self._send({"method": "UNSUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker", f"{key[0].lower()}@depth5"]})  # 发送退订（含多档）| Send UNSUBSCRIBE incl. depth5
 
     async def _send(self, message: dict[str, Any]) -> None:  # 发送控制帧 | Send a control frame
         """向 WebSocket 发送一帧 JSON（失败只记日志）| Send one JSON frame (log-only on failure).
@@ -531,7 +549,7 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
         async with self._lock:  # 读取引用表 | Read the refcount table
             keys = list(self._refs.keys())  # 取键快照 | Snapshot the keys
         for key in keys:  # 逐个重放 | Replay one by one
-            await self._send({"method": "SUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker"]})  # 发送订阅 | Send SUBSCRIBE
+            await self._send({"method": "SUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker", f"{key[0].lower()}@depth5"]})  # 发送订阅（含多档）| Send SUBSCRIBE incl. depth5
 
     async def _resync_all(self) -> None:  # 重同步全部序列 | Resync every series
         """重连后对所有序列做一次 REST 回补 | Backfill every series via REST after a reconnect.
@@ -565,6 +583,8 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
         event = data.get("e")  # 事件类型 | Event type
         if event == "kline":  # K 线推送 | Kline push
             self._apply_kline(data)  # 更新缓存 | Apply to the cache
+        elif "bids" in data and "asks" in data and "s" in data:  # @depth5 逐档深度（审计 B1）| Partial book depth stream
+            self.apply_depth(str(data.get("s") or ""), data.get("bids") or [], data.get("asks") or [])  # 更新多档缓存 | Cache multi-level book
         elif "b" in data and "a" in data and "s" in data and "k" not in data:  # bookTicker 无 e 字段，按字段识别 | bookTicker has no e field, detect by fields
             self._apply_book(data)  # 更新盘口 | Apply the quote
 
@@ -779,6 +799,50 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
         if quote.bid_qty <= 0 or quote.ask_qty <= 0:  # 任一侧无量视为不可用 | Unusable when either side is empty
             return None  # 视为无深度约束 | Treat as unconstrained
         return quote.bid_qty, quote.ask_qty  # 返回双边深度 | Return both sides
+
+    def apply_depth(self, symbol: str, bids: list[list[str]], asks: list[list[str]], *, max_levels: int = 5) -> None:
+        """接收 @depth5 推送并更新多档盘口缓存（审计 B1）。
+
+        参数 | Parameters:
+        - symbol (str): 交易对 | Symbol.
+        - bids (list): 买档 [[价格, 数量], ...]，交易所按价格降序 | Bid levels, descending.
+        - asks (list): 卖档 [[价格, 数量], ...]，交易所按价格升序 | Ask levels, ascending.
+        - max_levels (int): 最多保留档数 | Max levels to keep.
+        """
+        key = str(symbol or "").upper()  # 规范化交易对 | Normalize symbol
+        if not key:  # 缺交易对忽略 | Ignore missing symbol
+            return
+        def _parse(rows: list[list[str]]) -> tuple[tuple[float, float], ...]:
+            """解析档位：过滤无效值并截断到 max_levels | Parse levels, dropping invalid rows."""
+            result: list[tuple[float, float]] = []  # 收集有效档 | Valid levels
+            for row in rows[:max_levels]:  # 只取前 N 档 | Only the first N levels
+                try:  # 容错脏数据 | Tolerate malformed rows
+                    price = float(row[0])  # 价格 | Price
+                    qty = float(row[1])  # 数量 | Quantity
+                except (ValueError, TypeError, IndexError):  # 无法解析跳过 | Skip unparseable
+                    continue
+                if price > 0 and qty > 0:  # 只保留有效档 | Keep positive levels
+                    result.append((price, qty))
+            return tuple(result)
+        self._depth_levels[key] = (_parse(bids), _parse(asks), time.monotonic())  # 写入缓存并记时间 | Cache with timestamp
+
+    def depth_levels(self, symbol: str, *, max_age: float = 10.0) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
+        """返回多档盘口供逐档撮合；无数据或过期时返回 None（审计 B1）。
+
+        参数 | Parameters:
+        - symbol (str): 交易对 | Symbol.
+        - max_age (float): 最大允许快照年龄（秒）| Max allowed snapshot age in seconds.
+
+        返回 | Returns:
+        - tuple | None: (买档, 卖档)；不可用返回 None | (bids, asks), or None when unavailable.
+        """
+        entry = self._depth_levels.get(str(symbol or "").upper())  # 取缓存 | Fetch cache
+        if entry is None or time.monotonic() - entry[2] > max_age:  # 无数据或过期 | Missing or stale
+            return None
+        bids, asks, _ = entry  # 拆解 | Unpack
+        if not bids or not asks:  # 任一侧为空 | Either side empty
+            return None
+        return list(bids), list(asks)  # 返回副本 | Return copies
 
     async def execution_price(self, symbol: str, interval: str, *, forming_wait: float = 1.0) -> float:  # 解析成交价 | Resolve the execution price
         """解析"下一根开盘价"：优先新 bar 的 open，其次盘口中间价，最后末根收盘 | Resolve the next-open price.

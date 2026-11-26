@@ -740,7 +740,13 @@ def _build_executor(
         Paper returns PaperExecutor; live decrypts secrets then returns LiveExecutor.
     """
     if obj.mode == RunMode.PAPER.value:  # 模拟盘模式走本地虚拟撮合 | Paper mode uses local virtual matching
-        return PaperExecutor(ledger, fee_rate=obj.fee_rate)  # 返回模拟执行器 | Return the paper executor
+        # 盘口缺失保守开关（审计 B6）：由配置 QUANT_REQUIRE_DEPTH 控制，默认关闭保持历史口径。
+        # Conservative no-book flag (audit B6), configured via QUANT_REQUIRE_DEPTH (default off).
+        return PaperExecutor(
+            ledger,  # 账户账本 | Ledger
+            fee_rate=obj.fee_rate,  # 手续费率 | Fee rate
+            require_depth=bool(getattr(settings, "QUANT_REQUIRE_DEPTH", False)),  # 无盘口开仓保守开关 | Require book for entries
+        )  # 返回模拟执行器 | Return the paper executor
     api_key = CryptoUtil.decrypt(obj.api_key) if obj.api_key else ""  # 解密 API Key（无则空串）| Decrypt API key or empty string
     api_secret = CryptoUtil.decrypt(obj.api_secret) if obj.api_secret else ""  # 解密 API Secret（无则空串）| Decrypt API secret or empty string
     # 构造实盘执行器：注入账本、解密后的密钥与 dry_run 开关
@@ -764,10 +770,12 @@ async def run_strategy_tick(
     candles: list | None = None,
     execution_price: float | None = None,
     depth: tuple[float, float] | None = None,
+    depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,
     risk_only: bool = False,
     force: bool = False,
     fill_basis: str = "",
     spread_ratio: float = 0.0,
+    funding_rate: float = 0.0,
 ) -> TickResult:
     """驱动单个实例运行一次 tick（同一实例串行执行），并持久化账本、结果、成交与状态。
 
@@ -813,10 +821,12 @@ async def run_strategy_tick(
             candles=candles,  # 可选本地行情 | Optional local candles
             execution_price=execution_price,  # 事件驱动成交价 | Event-driven fill price
             depth=depth,  # 盘口深度 | Book depth
+            depth_levels=depth_levels,  # 多档盘口（审计 B1）| Multi-level book
             risk_only=risk_only,  # 是否只跑风控 | Risk-only flag
             force=force,  # 是否忽略占位 | Whether to bypass the claim
             fill_basis=fill_basis,  # 成交价口径 | Fill-price basis
             spread_ratio=spread_ratio,  # 半价差比例 | Half-spread ratio
+            funding_rate=funding_rate,  # 资金费率（审计 B2）| Funding rate
         )
 
 
@@ -864,10 +874,12 @@ async def _run_strategy_tick_impl(
     candles: list | None = None,
     execution_price: float | None = None,
     depth: tuple[float, float] | None = None,
+    depth_levels: tuple[list[tuple[float, float]], list[tuple[float, float]]] | None = None,
     risk_only: bool = False,
     force: bool = False,
     fill_basis: str = "",
     spread_ratio: float = 0.0,
+    funding_rate: float = 0.0,
 ) -> TickResult:
     """驱动单个实例运行一次 tick，并持久化账本、结果、成交与状态。
 
@@ -1052,11 +1064,13 @@ async def _run_strategy_tick_impl(
             last_signal_bar=str((obj.last_result or {}).get("signal_bar") or ""),  # 上次已处理的信号 bar（幂等）| Last processed signal bar for idempotency
             execution_price=execution_price,  # 事件驱动成交价（新 bar 开盘）| Event-driven fill price
             depth=depth,  # 盘口深度约束 | Book depth constraint
+            depth_levels=depth_levels,  # 多档盘口（审计 B1）| Multi-level book
             risk_only=risk_only,  # 只跑风控（盘中 1m 检查）| Risk-only intra-bar check
             fill_basis_hint=fill_basis,  # 成交价口径（next_open/mid_fallback）| Fill-price basis
             spread_ratio=spread_ratio,  # 半价差（仅 mid_fallback 生效）| Half-spread for mid-based fills
             min_notional=min_notional,  # 交易所最小名义额，模拟盘同口径校验 | Same venue floor for paper mode
             entries_blocked=entries_blocked,  # 对账失败时禁止开仓（退出仍放行）| Block entries after a failed reconciliation
+            funding_rate=funding_rate,  # 资金费率（审计 B2）| Funding rate
         )
     except Exception as exc:  # noqa: BLE001 - 任何失败落库，供页面排查 | Persist any failure for UI troubleshooting
         # 区分可重试错误与致命错误：网络抖动/限流/交易所维护属可重试，
@@ -1344,6 +1358,7 @@ class RuntimeManager:
                             candles=bars or None,  # 已收盘窗口（不足时让实现走 REST）| Closed window, or None to fall back
                             execution_price=price or None,  # 事件驱动的开盘价 | Event-driven open price
                             depth=market_stream.depth(symbol),  # 盘口深度 | Book depth
+                            depth_levels=market_stream.depth_levels(symbol),  # 多档盘口（审计 B1）| Multi-level book
                             risk_only=not full_tick,  # 非信号周期只做风控 | Risk-only outside the signal bar
                             fill_basis=basis,  # 成交价口径 | Fill-price basis
                             spread_ratio=spread,  # 半价差比例 | Half-spread ratio

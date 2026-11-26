@@ -148,6 +148,23 @@ WEB3_BACKTEST_PAGE["_children"] = [  # 回测页下挂按钮级权限节点 | At
     _button("删除", "module_quant:backtest:delete", 1, "删除回测记录"),
 ]  # 按钮节点结束 | End of button nodes
 
+
+def _paper_page() -> dict:
+    """构造模拟盘页面及其按钮级权限节点（审计 U1）。
+
+    模拟盘权限独立于实盘：页面 ``module_quant:paper:query``，按钮为
+    ``module_quant:paper:{create,update,start,run,delete}``，与后端 paper 模式校验一致。
+    """
+    page = _page("web3-量化-模拟盘", "module_quant:paper:query", "QuantPaper", "paper", "module_quant/paper/index", "ri:play-circle-line", 4, "虚拟资金实时策略验证")
+    page["_children"] = [
+        _button("创建", "module_quant:paper:create", 1, "创建模拟盘实例"),
+        _button("编辑", "module_quant:paper:update", 2, "编辑模拟盘实例"),
+        _button("启停", "module_quant:paper:start", 3, "启动/停止模拟盘实例"),
+        _button("运行一次", "module_quant:paper:run", 4, "手动运行一次模拟盘 tick"),
+        _button("删除", "module_quant:paper:delete", 5, "删除模拟盘实例"),
+    ]
+    return page
+
 WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant menu tree
     "web3-量化", "Web3Quant", "/web3-quant", "ri:bar-chart-2-line", 8,  # 目录基础参数：名称、路由名、路径、图标、排序 | Directory base params: name, route name, path, icon, order
     "Web3 量化：币安数据下载、回测、模拟盘与实盘",  # 目录描述 | Directory description
@@ -157,8 +174,7 @@ WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant me
         _page("web3-量化-图表", "module_quant:data:query", "QuantChart", "chart",  # 图表页面：名称、权限、路由名、路径 | Chart page: name, permission, route name, path
               "module_quant/chart/index", "ri:bar-chart-line", 2, "已下载数据的 K 线与成交量图表"),  # 图表页面：组件、图标、排序、描述 | Chart page: component, icon, order, description
         WEB3_BACKTEST_PAGE,  # 回测页面（含删除按钮权限）| Backtest page (with delete button permission)
-        _page("web3-量化-模拟盘", "module_quant:live:query", "QuantPaper", "paper",  # 模拟盘页面：名称、权限、路由名、路径 | Paper page: name, permission, route name, path
-              "module_quant/paper/index", "ri:play-circle-line", 4, "虚拟资金实时策略验证"),  # 模拟盘页面：组件、图标、排序、描述 | Paper page: component, icon, order, description
+        _paper_page(),  # 模拟盘页面（审计 U1）：独立 module_quant:paper:* 权限，含按钮级权限节点
         _page("web3-量化-实盘", "module_quant:live:query", "QuantLive", "live",  # 实盘页面：名称、权限、路由名、路径 | Live page: name, permission, route name, path
               "module_quant/live/index", "ri:exchange-2-line", 5, "币安实盘交易（默认 dry-run）"),  # 实盘页面：组件、图标、排序、描述 | Live page: component, icon, order, description
         _page("web3-量化-密钥", "module_quant:key:query", "QuantKey", "key",  # 密钥管理页面 | Credential management page

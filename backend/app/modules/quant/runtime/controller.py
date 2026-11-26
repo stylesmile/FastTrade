@@ -54,6 +54,58 @@ QuantLiveRouter = APIRouter(route_class=OperationLogRoute, prefix="/live", tags=
 # Extra permission required for real trading (audit M19); paper and dry-run instances do not need it.
 REAL_TRADING_PERMISSION = "module_quant:live:real"
 
+# paper/live 权限码前缀（审计 U1）：模拟盘独立成 module_quant:paper:*，
+# live 操作仍要求 module_quant:live:*。paper 操作兼容旧授权（持有 live:* 也能操作 paper）。
+# Paper/live permission prefixes (audit U1): paper gets its own module_quant:paper:*;
+# live operations still require module_quant:live:*. Paper ops stay backward compatible.
+PAPER_PERM_PREFIX = "module_quant:paper:"
+LIVE_PERM_PREFIX = "module_quant:live:"
+
+
+def permitted_for_mode(mode: str, action: str, permissions: set[str]) -> bool:
+    """判定用户权限能否对指定模式执行某动作（审计 U1，纯函数便于测试）。
+
+    规则 | Rules:
+    - live 实例：必须持有 ``module_quant:live:<action>``（或通配符）；
+    - paper 实例：持有 ``module_quant:paper:<action>`` 或旧版 ``module_quant:live:<action>`` 均可
+      （向后兼容既有授权）。
+
+    参数 | Parameters:
+    - mode (str): paper/live | Instance mode.
+    - action (str): 动作，如 query/create/start | Action code.
+    - permissions (set[str]): 用户权限集合 | User permission set.
+
+    返回 | Returns:
+    - bool: 是否允许 | Whether permitted.
+    """
+    if "*:*:*" in permissions or "*" in permissions:  # 超管通配符 | Wildcard superuser
+        return True
+    if mode == "live":  # 实盘仅认 live 权限 | Live needs the live permission
+        return f"{LIVE_PERM_PREFIX}{action}" in permissions
+    # paper：认 paper 权限，也兼容旧 live 权限 | Paper accepts paper or legacy live permission
+    return f"{PAPER_PERM_PREFIX}{action}" in permissions or f"{LIVE_PERM_PREFIX}{action}" in permissions
+
+
+async def _require_mode_permission(strategy_id: int, action: str, *, auth: AuthSchema, db: AsyncSession) -> None:
+    """按实例 mode 校验 paper/live 权限（审计 U1）。
+
+    参数 | Parameters:
+    - strategy_id (int): 实例 ID | Instance id.
+    - action (str): 动作 | Action code.
+    - auth (AuthSchema): 当前用户 | Auth context.
+    - db (AsyncSession): 数据库会话 | DB session.
+
+    异常 | Raises:
+    - CustomException: 权限不足 | Insufficient permission.
+    """
+    obj = await get_live_strategy(strategy_id, db)  # 查实例拿 mode | Fetch instance to read mode
+    user = getattr(auth, "user", None)  # 当前用户 | Current user
+    if user is not None and bool(getattr(user, "is_superuser", False)):  # 超管放行 | Superuser bypasses
+        return
+    permissions = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 权限集合 | Permission set
+    if not permitted_for_mode(obj.mode, action, permissions):  # 模式权限不足 | Mode permission missing
+        raise CustomException(msg=f"无权限对{obj.mode}实例执行 {action} 操作")  # 拒绝 | Deny
+
 
 async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema, db: AsyncSession) -> None:
     """实盘且关闭 dry-run 的实例，启动/手动 tick 时校验真实交易权限与密钥安全性。
@@ -123,6 +175,13 @@ async def create_live_strategy_controller(
         使用不带外层 begin() 的会话：create_live_strategy 内部需自行 commit + refresh。
         Uses a session without outer begin(): the service commits and refreshes itself.
     """
+    # 按 mode 校验 paper/live 权限（审计 U1）：只有 live 权限才能创建 live 实例，
+    # paper 权限持有者只能创建 paper 实例。
+    user = getattr(auth, "user", None)  # 当前用户 | Current user
+    if user is not None and not bool(getattr(user, "is_superuser", False)):  # 非超管才按模式校验 | Non-superuser mode check
+        permissions = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 权限集合 | Permission set
+        if not permitted_for_mode(data.mode, "create", permissions):  # 模式权限不足 | Mode permission missing
+            raise CustomException(msg=f"无权限创建{data.mode}实例")  # 拒绝 | Deny
     obj = await create_live_strategy(data, db=db, auth=auth)  # 调用服务创建实例 | Call service to create the instance
     return SuccessResponse(data=to_out(obj), msg="实例创建成功")  # 脱敏后包装成功响应 | Wrap sanitized result in success response
 
@@ -154,6 +213,12 @@ async def list_live_strategies_controller(
         ResponseSchema[list[QuantLiveStrategyOutSchema]]: 包装后的实例列表 | Wrapped instance list.
     """
     items = await list_live_strategies(db, mode=mode, limit=limit)  # 调用服务查询实例列表 | Call service to list instances
+    # 按 mode 过滤可见实例（审计 U1）：只有 paper 权限的用户看不到 live 实例列表。
+    # Filter by mode permission: a paper-only user must not see live instances.
+    user = getattr(auth, "user", None)  # 当前用户 | Current user
+    if user is not None and not bool(getattr(user, "is_superuser", False)):  # 非超管才过滤 | Non-superuser filtering
+        permissions = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 权限集合 | Permission set
+        items = [item for item in items if permitted_for_mode(item.mode, "query", permissions)]  # 只保留有权查看的模式 | Keep permitted modes
     return SuccessResponse(data=[to_out(item) for item in items], msg="查询成功")  # 逐条脱敏并包装响应 | Sanitize each item and wrap response
 
 
@@ -182,6 +247,7 @@ async def get_live_strategy_controller(
         ResponseSchema[QuantLiveStrategyOutSchema]: 包装后的实例详情 | Wrapped instance detail.
     """
     obj = await get_live_strategy(strategy_id, db)  # 调用服务查询单个实例 | Call service to get the instance
+    await _require_mode_permission(strategy_id, "query", auth=auth, db=db)  # 按 mode 校验查询权限（审计 U1）
     return SuccessResponse(data=to_out(obj), msg="查询成功")  # 脱敏后包装成功响应 | Wrap sanitized result in success response
 
 
@@ -212,6 +278,7 @@ async def update_live_strategy_controller(
     返回 | Returns:
         ResponseSchema[QuantLiveStrategyOutSchema]: 包装后的更新结果 | Wrapped update result.
     """
+    await _require_mode_permission(strategy_id, "update", auth=auth, db=db)  # 按 mode 校验更新权限（审计 U1）
     obj = await update_live_strategy(strategy_id, data, db=db, auth=auth)  # 调用服务更新实例 | Call service to update the instance
     return SuccessResponse(data=to_out(obj), msg="更新成功")  # 脱敏后包装成功响应 | Wrap sanitized result in success response
 
@@ -241,6 +308,7 @@ async def start_live_strategy_controller(
         ResponseSchema[dict]: 含实例 ID 与状态 1 的响应 | Response with id and status 1.
     """
     await get_live_strategy(strategy_id, db)  # 先校验实例存在（不存在则抛异常）| Verify instance exists first
+    await _require_mode_permission(strategy_id, "start", auth=auth, db=db)  # 按 mode 校验启动权限（审计 U1）
     # 最小权限隔离（审计 M19）：启动一个"已关闭 dry-run 的实盘实例"等同于开始真实交易，
     # 必须额外持有 module_quant:live:real 权限；模拟盘与 dry-run 实例不受影响。
     # Least privilege (audit M19): starting a live instance with dry-run disabled means real
@@ -275,6 +343,7 @@ async def stop_live_strategy_controller(
         ResponseSchema[dict]: 含实例 ID 与状态 0 的响应 | Response with id and status 0.
     """
     await get_live_strategy(strategy_id, db)  # 先校验实例存在（不存在则抛异常）| Verify instance exists first
+    await _require_mode_permission(strategy_id, "start", auth=auth, db=db)  # 按 mode 校验启停权限（审计 U1）
     await runtime_manager.stop(strategy_id)  # 停止实例轮询任务 | Stop the polling task
     return SuccessResponse(data={"strategy_id": strategy_id, "status": 0}, msg="已停止")  # 返回已停止状态 | Return stopped status
 
@@ -303,6 +372,7 @@ async def tick_live_strategy_controller(
     返回 | Returns:
         ResponseSchema[dict]: 含 tick 结果字典的响应 | Response with the tick result dict.
     """
+    await _require_mode_permission(strategy_id, "run", auth=auth, db=db)  # 按 mode 校验运行权限（审计 U1）
     # 手动运行一次在真实实盘上等于立即下市价单，必须额外校验真实交易权限（审计 M19/F2）
     # A manual tick on a real live instance places market orders immediately, so it requires the
     # extra real-trading permission (audit M19/F2).
@@ -337,6 +407,7 @@ async def list_trade_records_controller(
     返回 | Returns:
         ResponseSchema[list[QuantTradeRecordOutSchema]]: 包装后的成交流水列表 | Wrapped trade record list.
     """
+    await _require_mode_permission(strategy_id, "query", auth=auth, db=db)  # 按 mode 校验查询权限（审计 U1）
     items = await list_trade_records(db, strategy_id=strategy_id, limit=limit)  # 调用服务查询成交流水 | Call service to list trade records
     return SuccessResponse(data=[QuantTradeRecordOutSchema.model_validate(item) for item in items], msg="查询成功")  # 逐条校验为响应模型并包装 | Validate each into output schema and wrap
 
@@ -365,6 +436,7 @@ async def flatten_positions_controller(
     返回 | Returns:
         ResponseSchema[dict]: 含成交数量、明细与错误 | Fills, count and errors.
     """
+    await _require_mode_permission(strategy_id, "update", auth=auth, db=db)  # 按 mode 校验平仓权限（审计 U1）
     await _require_real_trading_permission(strategy_id, auth=auth, db=db)  # 真实实盘需额外权限 | Real live needs the extra permission
     result = await flatten_positions(strategy_id, db=db, auth=auth)  # 调用一键平仓服务 | Call the flatten service
     return SuccessResponse(data=result, msg="一键平仓完成")  # 包装成功响应 | Wrap the success response
@@ -394,6 +466,7 @@ async def reset_risk_state_controller(
     返回 | Returns:
         ResponseSchema[dict]: 含解除前的标志状态 | Previous flag states.
     """
+    await _require_mode_permission(strategy_id, "update", auth=auth, db=db)  # 按 mode 校验权限（审计 U1）
     result = await reset_risk_state(strategy_id, db=db)  # 调用服务解除风控状态 | Call the service to reset risk state
     return SuccessResponse(data=result, msg="风险状态已重置")  # 包装成功响应 | Wrap the success response
 
@@ -422,5 +495,6 @@ async def delete_live_strategy_controller(
     返回 | Returns:
         ResponseSchema[dict]: 含被删除实例 ID 的响应 | Response with the deleted id.
     """
+    await _require_mode_permission(strategy_id, "delete", auth=auth, db=db)  # 按 mode 校验删除权限（审计 U1）
     await delete_live_strategy(strategy_id, db=db)  # 调用服务删除实例 | Call service to delete the instance
     return SuccessResponse(data={"strategy_id": strategy_id}, msg="删除成功")  # 返回删除成功响应 | Return deletion success response

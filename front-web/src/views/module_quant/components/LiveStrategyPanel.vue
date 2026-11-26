@@ -145,7 +145,7 @@
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-hasPerm="['module_quant:live:start']"
+              v-hasPerm="perm('start')"
               link
               type="primary"
               :disabled="row.status === 1"
@@ -154,7 +154,7 @@
               启动
             </el-button>
             <el-button
-              v-hasPerm="['module_quant:live:start']"
+              v-hasPerm="perm('start')"
               link
               type="warning"
               :disabled="row.status === 0"
@@ -163,7 +163,7 @@
               停止
             </el-button>
             <el-button
-              v-hasPerm="['module_quant:live:run']"
+              v-hasPerm="perm('run')"
               link
               type="success"
               :loading="tickingId === row.id"
@@ -173,7 +173,7 @@
             </el-button>
             <el-button link @click="handleSelect(row)">详情</el-button>
             <el-button
-              v-hasPerm="['module_quant:live:update']"
+              v-hasPerm="perm('update')"
               link
               type="primary"
               @click="handleEdit(row)"
@@ -181,7 +181,7 @@
               编辑
             </el-button>
             <el-button
-              v-hasPerm="['module_quant:live:update']"
+              v-hasPerm="perm('update')"
               link
               type="danger"
               @click="handleFlatten(row)"
@@ -189,14 +189,14 @@
               一键平仓
             </el-button>
             <el-button
-              v-hasPerm="['module_quant:live:update']"
+              v-hasPerm="perm('update')"
               link
               type="warning"
               @click="handleResetRisk(row)"
             >
               解除熔断
             </el-button>
-            <el-button v-hasPerm="['module_quant:live:delete']" link type="danger" @click="handleDelete(row)">删除</el-button>
+            <el-button v-hasPerm="perm('delete')" link type="danger" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -317,6 +317,10 @@ import { QuantBacktestAPI, type QuantStrategyTable } from "@api/module_quant/bac
 import { formatDateTime } from "@utils/common";
 
 const props = defineProps<{ mode: "paper" | "live" }>();
+
+/** 权限码前缀（审计 U1）：模拟盘用 module_quant:paper:*，实盘用 module_quant:live:*。 */
+const permPrefix = computed(() => (props.mode === "paper" ? "module_quant:paper" : "module_quant:live"));
+const perm = (action: string): string[] => [`${permPrefix.value}:${action}`];
 
 // 与后端 schema.BINANCE_INTERVALS 保持一致（审计 F12）：此前前端硬编码 7 种，
 // 用户无法创建 3m/2h/6h 等策略，通过 API 创建的实例也显示不出当前值。
