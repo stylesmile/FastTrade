@@ -145,6 +145,15 @@
 
         <!-- 模拟盘 / 实盘 -->
         <el-tab-pane :label="modeLabel" name="live">
+          <!-- A股/期货柜台适配层目前为模拟实现，未接真实 SDK（审计 U2）：必须显式提示，避免误认为真实交易 -->
+          <el-alert
+            type="warning"
+            show-icon
+            :closable="false"
+            title="柜台适配说明"
+            description="A股/期货当前 XTP/CTP 柜台为模拟适配层，未接入真实 SDK；选择「实盘」也是本地模拟撮合，不会向交易所报单，也不校验 T+1/涨跌停/交易时段。"
+            class="mb-3"
+          />
           <el-form :model="liveForm" label-width="90px" inline>
             <el-form-item label="名称">
               <el-select
@@ -175,7 +184,7 @@
               <el-input v-model="liveForm.interval" style="width: 80px" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" :loading="busy" @click="handleCreateLive">创建</el-button>
+              <el-button v-hasPerm="[`${permPrefix}:live:create`]" type="primary" :loading="busy" @click="handleCreateLive">创建</el-button>
             </el-form-item>
           </el-form>
           <el-table :data="lives" border stripe size="small" max-height="360">
@@ -186,7 +195,7 @@
             <el-table-column prop="status" label="状态" width="80" />
             <el-table-column label="操作" width="140">
               <template #default="{ row }">
-                <el-button link type="primary" @click="handleTick(row as MarketLive)">运行一次</el-button>
+                <el-button v-hasPerm="[`${permPrefix}:live:run`]" link type="primary" @click="handleTick(row as MarketLive)">运行一次</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -201,7 +210,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useRoute } from "vue-router";
 import KlineChart from "@/components/quant/KlineChart.vue";
 import QuantAStockAPI from "@api/module_quant_astock/index.ts";
@@ -225,7 +234,9 @@ const tabFromRoute = computed(() => {
   return ["data", "chart", "backtest", "paper", "live"].includes(last ?? "") ? last! : (props.initialTab ?? "data");
 });
 const activeTab = ref("data");
-const modeLabel = computed(() => (activeTab.value === "paper" ? "模拟盘" : "实盘"));
+// 该页签是「模拟盘/实盘」混合面板（表单内有 mode 下拉），标签固定为两者的合称，
+// 不再依据 activeTab 判断——paper/live 路由都由 onMounted 归一为 "live"（审计 U14）。
+const modeLabel = "模拟盘 / 实盘";
 
 const busy = ref(false);
 const datasets = ref<MarketDataset[]>([]);
@@ -368,6 +379,16 @@ const handleCreateLive = async () => {
 };
 
 const handleTick = async (row: MarketLive) => {
+  // 运行一次会按当前行情驱动策略 tick，先二次确认避免误触发（审计 U14）。
+  try {
+    await ElMessageBox.confirm(
+      `确定对实例「${row.name}」运行一次 tick 吗？将按当前行情撮合一次。`,
+      "运行确认",
+      { type: "warning", confirmButtonText: "确认运行", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
   busy.value = true;
   try {
     const { data: res } = await api.value.tick(row.id, { reason: "manual" });

@@ -114,10 +114,15 @@ def build_router(market_key: str, label: str) -> APIRouter:
         await service.delete_backtest(market_key, db, backtest_id)
         return SuccessResponse(msg="删除成功")
 
+    # 三市场 paper/live 页面共用这些端点（审计 U3）：同时接受 paper 与 live 权限码，
+    # 否则只被分配 paper 页菜单权限的用户进入模拟盘页后，列表/创建/运行一次全部 403。
+    # Both paper and live page permissions are accepted since the endpoints are shared.
+    live_perms = [f"{perm}:live:query", f"{perm}:paper:query"]
+
     @router.post("/live", summary=f"创建{label}实时策略实例", response_model=ResponseSchema[MarketLiveOutSchema])
     async def create_live_controller(
         data: MarketLiveCreateSchema,
-        auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm}:live:query"]))],
+        auth: Annotated[AuthSchema, Security(AuthPermission(live_perms))],
         db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
     ):
         # service.create_live 内部自行 commit + refresh，须用不带外层 begin() 的会话。
@@ -126,7 +131,7 @@ def build_router(market_key: str, label: str) -> APIRouter:
 
     @router.get("/live", summary=f"查询{label}实时策略实例", response_model=ResponseSchema[list[MarketLiveOutSchema]])
     async def list_live_controller(
-        auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm}:live:query"]))],
+        auth: Annotated[AuthSchema, Security(AuthPermission(live_perms))],
         db: Annotated[AsyncSession, Depends(db_getter)],
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ):
@@ -137,7 +142,7 @@ def build_router(market_key: str, label: str) -> APIRouter:
     async def tick_controller(
         strategy_id: int,
         data: MarketTickSchema,
-        auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm}:live:query"]))],
+        auth: Annotated[AuthSchema, Security(AuthPermission(live_perms))],
         db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
     ):
         # service.run_tick 内部自行 commit + refresh，须用不带外层 begin() 的会话。
