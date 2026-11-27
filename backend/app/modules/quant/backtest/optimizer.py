@@ -34,6 +34,24 @@ class OptimizationResult:
     metrics: dict[str, float]
 
 
+def rank_optimization_results(results: list[OptimizationResult], *, use_validation: bool = True) -> list[OptimizationResult]:
+    """参数优化结果排序（G11）。
+
+    有验证集收益且 use_validation=True 时，优先按验证集收益排序（训练集目标作为次级键），
+    避免在同一段数据上既调参又评估导致过拟合；无验证集时回退到训练集目标排序。
+    """
+    def _has_validation(item: OptimizationResult) -> bool:
+        """是否有有效验证集结果。"""
+        return use_validation and item.validation_return is not None
+
+    # 分两组：有验证集的按验证集收益排，无验证集的按训练集目标排；有验证集的组整体优先
+    with_val = [r for r in results if _has_validation(r)]  # 有验证集 | With validation
+    without_val = [r for r in results if not _has_validation(r)]  # 无验证集 | Without validation
+    with_val.sort(key=lambda r: (float(r.validation_return or 0.0), r.objective), reverse=True)  # 验证集优先 | Validation first
+    without_val.sort(key=lambda r: r.objective, reverse=True)  # 训练集目标 | Training objective
+    return with_val + without_val  # 有验证集的排前面 | Validated first
+
+
 def _sample_space(param_space: dict[str, Any], mode: Literal["grid", "random"], trials: int, seed: int) -> list[dict[str, Any]]:
     """根据搜索空间生成候选参数组合。"""
     discrete: dict[str, list[Any]] = {}
@@ -149,4 +167,4 @@ def optimize_parameters(
             )
         )
 
-    return sorted(results, key=lambda item: item.objective, reverse=True)
+    return rank_optimization_results(results)  # G11：验证集参与排序，避免过拟合 | Validation-aware ranking

@@ -178,6 +178,30 @@ class _Series:  # 单条 (交易对, 周期) 行情序列 | One (symbol, interva
         self.bars.append(candle)  # 追加新收盘 K 线 | Append the new closed bar
         return True  # 报告新增成功 | Report success
 
+    def merge_closed(self, candle: Candle, open_ms: int) -> bool:
+        """把一根 K 线按时间插入有序位置（G2），用于 REST 缺口回补。
+
+        push_closed 是 append-only，比末根更旧的 bar 会被当作"迟到重复"丢弃，
+        导致 _check_gap 检测到的缺口永远补不进来。本方法按 open_ms 二分查找插入，
+        重复时间覆盖（成交量更完整），保持 bars 升序。
+        """
+        if not self.bars:  # 空队列直接追加 | Empty queue: append
+            self.bars.append(candle)
+            return True
+        opens = [_open_ms(b.date) for b in self.bars]  # 现有开盘时间 | Existing open times
+        if open_ms in opens:  # 重复时间：覆盖最新值 | Duplicate time: overwrite with fuller values
+            idx = opens.index(open_ms)
+            self.bars[idx] = candle
+            return False
+        # 找到第一个比它新的位置插入 | Insert before the first newer bar
+        insert_at = len(opens)
+        for i, existing in enumerate(opens):
+            if existing > open_ms:  # 找到插入点 | Found insertion point
+                insert_at = i
+                break
+        self.bars.insert(insert_at, candle)  # 按序插入 | Insert in order
+        return True
+
     def publish(self) -> None:  # 唤醒所有等待收盘的协程 | Wake every coroutine waiting for a close
         """递增收盘序号并唤醒等待者 | Bump the close counter and wake waiters.
 
@@ -714,7 +738,7 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
                     series.forming = candle  # 记录形成中 K 线 | Store the forming bar
                     series.forming_open_time = _open_ms(candle.date)  # 记录开盘时间 | Store its open time
                 continue  # 处理下一根 | Next candle
-            merged += 1 if series.push_closed(candle, _open_ms(candle.date)) else 0  # 合并并累计 | Merge and count
+            merged += 1 if series.merge_closed(candle, _open_ms(candle.date)) else 0  # G2：可插入有序位置，真正补进缺口 | Merge with ordered insertion
         if merged:  # 有新增时唤醒等待者（可能是启动/重连后的首次填充）| Wake waiters when new bars arrived
             series.publish()  # 唤醒 | Wake
 

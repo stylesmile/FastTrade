@@ -603,6 +603,40 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     await db.commit()  # 提交删除 | Commit the deletion
 
 
+def funding_settlement_due(
+    account: dict,
+    *,
+    rate: float,
+    interval_hours: float = 8.0,
+    now: datetime | None = None,
+) -> bool:
+    """判断资金费结算是否到期（G6）。
+
+    费率为 0（默认）时不结算；从未结算过则首次即触发；否则距上次结算
+    超过 interval_hours 才到期。费率由配置提供（币安每 8 小时结算一次为常见默认）。
+    """
+    if not rate:  # 未配置费率，保持默认关闭 | No rate configured, stay disabled
+        return False
+    now = now or datetime.now(UTC)  # 当前时刻 | Current instant
+    last_text = (account or {}).get("last_funding_time")  # 上次结算时间 | Last settlement time
+    if not last_text:  # 从未结算 | Never settled
+        return True
+    try:  # 解析容错 | Tolerate bad timestamps
+        last = datetime.fromisoformat(str(last_text))  # 解析 | Parse
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=UTC)  # 朴素时间按 UTC | Assume UTC
+    except (TypeError, ValueError):
+        return True  # 非法时间视为到期 | Invalid timestamp means due
+    return (now - last).total_seconds() >= max(1.0, float(interval_hours)) * 3600  # 是否到间隔 | Interval elapsed
+
+
+def mark_funding_settled(account: dict, now: datetime | None = None) -> dict:
+    """在账户快照标记本次资金费结算时间（G6），返回新字典不改入参。"""
+    result = dict(account or {})  # 复制 | Copy
+    result["last_funding_time"] = (now or datetime.now(UTC)).isoformat()  # 记录时间 | Record time
+    return result  # 返回 | Return
+
+
 def refresh_daily_start_equity(account: dict, current_equity: float, today: str | None = None) -> dict:
     """跨日重置当日起始净值基准（G7 #2）。
 
@@ -658,7 +692,43 @@ def _fee_schedule_for_strategy(strategy_name: str) -> Any | None:
         return None  # 降级为标量费率 | Fall back to scalar rate
 
 
+def flatten_price_is_fresh(price_time: datetime | str | None, *, now: datetime | None = None, max_age_seconds: float = 300.0) -> bool:
+    """一键平仓的价格是否足够新鲜（G10）。
+
+    last_result.price 可能已过时数小时，用陈旧价下市价单会严重偏离成交价。
+    无时间信息时保守拒绝（无法判断新鲜度）。
+    """
+    if not price_time:  # 无时间信息 | No timestamp
+        return False  # 保守拒绝 | Conservative reject
+    try:
+        if isinstance(price_time, str):  # 字符串时间 | String timestamp
+            parsed = datetime.fromisoformat(price_time.replace("Z", "+00:00"))  # 解析 | Parse
+        else:  # datetime 对象 | Datetime object
+            parsed = price_time
+        if parsed.tzinfo is None:  # 朴素时间按 UTC | Assume UTC
+            parsed = parsed.replace(tzinfo=UTC)
+    except (TypeError, ValueError):  # 解析失败 | Parse error
+        return False  # 保守拒绝 | Conservative reject
+    now = now or datetime.now(UTC)  # 当前时刻 | Current time
+    return (now - parsed).total_seconds() <= max(0.0, float(max_age_seconds))  # 是否新鲜 | Fresh enough
+
+
+def make_flatten_client_id(strategy_id: int, side: str) -> str:
+    """生成稳定的一键平仓幂等单号（G10）。
+
+    同一实例同一方向恒定（重试幂等），不同方向不同；带 ft- 前缀供对账识别。
+    """
+    raw = f"ft-flat-{strategy_id}-{side}"  # 稳定组成 | Stable composition
+    return raw[:36]  # 币安上限 | Binance limit
+
+
 async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = None) -> dict[str, Any]:
+    """一键平仓入口（G10）：与 tick 共用实例锁，避免并发时后写覆盖先写。"""
+    async with _tick_lock(strategy_id):  # 与 tick 互斥 | Mutual exclusion with tick
+        return await _flatten_positions_inner(strategy_id, db=db, auth=auth)
+
+
+async def _flatten_positions_inner(strategy_id: int, *, db: AsyncSession, auth: Any = None) -> dict[str, Any]:
     """一键平掉实例的全部持仓（审计 F4）。
 
     目的 | Purpose:
@@ -686,12 +756,16 @@ async def flatten_positions(strategy_id: int, *, db: AsyncSession, auth: Any = N
     price = float((obj.last_result or {}).get("price") or 0.0)  # 最近一次 tick 价格 | Last tick price
     if price <= 0:  # 无可用价格 | No usable price
         raise CustomException(msg="缺少可用价格，无法一键平仓；请先运行一次实例获取最新价")  # 明确报错 | Raise explicitly
+    # 价格新鲜度（G10）：陈旧价下市价单会严重偏离真实成交价
+    tick_time = (obj.last_result or {}).get("tick_time")  # 价格对应时间 | Price timestamp
+    if not flatten_price_is_fresh(tick_time):  # 不新鲜 | Stale
+        raise CustomException(msg="最近一次 tick 价格已过期，请先运行一次实例刷新行情后再平仓")  # 拒绝 | Reject
     executor = _build_executor(obj, ledger)  # 构造执行器（与 tick 同一套）| Build the executor used by ticks
     orders: list[Any] = []  # 待执行的平仓单 | Close orders to execute
     if ledger.long_qty > 1e-12:  # 有多头则平多 | Close the long
-        orders.append(OrderRequest(side="sell", qty=ledger.long_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or "")))  # 市价平多 | Market close long
+        orders.append(OrderRequest(side="sell", qty=ledger.long_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or ""), client_order_id=make_flatten_client_id(strategy_id, "sell")))  # 市价平多（带幂等号）| Market close with idempotent id
     if ledger.short_qty > 1e-12:  # 有空头则平空 | Cover the short
-        orders.append(OrderRequest(side="buycover", qty=ledger.short_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or "")))  # 市价平空 | Market close short
+        orders.append(OrderRequest(side="buycover", qty=ledger.short_qty, signal_price=price, reason="manual_flatten", symbol=str(obj.symbol or ""), client_order_id=make_flatten_client_id(strategy_id, "buycover")))  # 市价平空（带幂等号）| Market cover with idempotent id
     fills: list[dict[str, Any]] = []  # 成交结果 | Fill results
     errors: list[str] = []  # 失败原因 | Failure reasons
     for order in orders:  # 逐单执行 | Execute one by one
@@ -1039,6 +1113,8 @@ async def _run_strategy_tick_impl(
         leverage=leverage,
         fee_schedule=getattr(info.cls, "fee_schedule", None),  # 策略声明的分层费率表 | Layered fee schedule declared by the strategy
     )  # 从快照恢复账户账本（杠杆以实例配置为准）| Restore the ledger, using the instance's leverage
+    # 单笔名义额上限（G7）：从账户快照注入账本，使定仓购买力受限于单笔上限
+    ledger.max_order_notional = account_risk_limits(obj).max_order_notional  # 注入单笔上限 | Inject per-order cap
     # 构造执行器可能因缺少密钥/解密失败而抛异常（审计 M18）。必须在落库范围内捕获，
     # 否则实例会"运行中但每根 bar 都失败"，而 last_error 恒为 None，用户看不到任何原因。
     # Building the executor can fail on missing/undecryptable credentials (audit M18). It must be
@@ -1498,6 +1574,15 @@ class RuntimeManager:
                         # mid_fallback plus the half-spread, which run_tick records and applies so an
                         # approximation is never reported as an exact open.
                         price, basis, spread = await market_stream.execution_price_with_basis(symbol, interval if full_tick else drive_interval)  # 解析成交价与口径 | Resolve price and basis
+                        # 资金费结算（G6）：到结算时点才把费率传给本轮 tick，避免生产环境恒不结算
+                        funding_rate = 0.0  # 默认不结算 | No settlement by default
+                        funding_due = funding_settlement_due(
+                            dict(obj.account or {}),
+                            rate=float(getattr(settings, "QUANT_FUNDING_RATE", 0.0) or 0.0),
+                            interval_hours=float(getattr(settings, "QUANT_FUNDING_INTERVAL_HOURS", 8.0) or 8.0),
+                        )  # 是否到期 | Whether due
+                        if funding_due and full_tick:  # 仅信号 tick 结算（避免心跳重复）| Settle on signal tick only
+                            funding_rate = float(settings.QUANT_FUNDING_RATE)  # 本次结算费率 | Settlement rate
                         await run_strategy_tick(  # 驱动一次 tick | Drive one tick
                             strategy_id,  # 实例 ID | Instance id
                             db=db,  # 会话 | Session
@@ -1508,7 +1593,11 @@ class RuntimeManager:
                             risk_only=not full_tick,  # 非信号周期只做风控 | Risk-only outside the signal bar
                             fill_basis=basis,  # 成交价口径 | Fill-price basis
                             spread_ratio=spread,  # 半价差比例 | Half-spread ratio
+                            funding_rate=funding_rate,  # 资金费率（G6）| Funding rate
                         )
+                        if funding_due and full_tick:  # 结算成功后标记时间 | Mark settlement time
+                            obj.account = mark_funding_settled(dict(obj.account or {}))  # 记录本次结算 | Record
+                            await db.commit()  # 提交标记 | Commit
                         # 仅在信号 tick 成功后推进序号（G4）：失败时保留旧值，下一轮重试同一根信号
                         if full_tick:  # 仅信号周期推进 | Only signal ticks advance
                             signal_seq = _advance_signal_seq(signal_seq, current_seq, success=True)  # 成功推进 | Advance on success

@@ -131,6 +131,11 @@ class Settings(BaseSettings):
     # 模拟盘开仓是否要求盘口深度（审计 B6）：True 时断线/冷启动/薄盘口下开仓单留待下一 tick，
     # 不再按"无约束"满量成交；平仓/止损不受影响。默认 False 保持历史口径。
     QUANT_REQUIRE_DEPTH: bool = False
+    # 资金费费率（G6）：默认 0 关闭；设置为实际费率（正多头付/负空头付）后，
+    # 调度器按 QUANT_FUNDING_INTERVAL_HOURS 时点结算，与回测/交易所口径对齐。
+    # 币安每 8 小时结算一次是常见默认；费率随市场变动，部署方需按实际情况更新。
+    QUANT_FUNDING_RATE: float = 0.0
+    QUANT_FUNDING_INTERVAL_HOURS: float = 8.0
 
     # ================================================= #
     # ******************** 时区配置 ******************** #

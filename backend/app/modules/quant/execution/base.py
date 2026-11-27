@@ -234,6 +234,9 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
         # Unfilled remainders left by book-depth caps: persisted with the snapshot and retried on
         # the next tick, so paper/live cannot silently under-fill versus the backtest.
         self.remainders: list[OrderRequest] = []  # 待补成交的剩余订单 | Remainder orders to retry
+        # 单笔最大名义额（G7）：0 表示不启用。在 entry_budget 层限制购买力，
+        # 使回测/模拟/实盘三模式建仓都不超上限（账户级风控无法在 tick 前预知订单量）。
+        self.max_order_notional = 0.0  # 单笔名义额上限 | Max per-order notional
 
     @property
     def inverse_leverage(self) -> float:  # 杠杆倒数 = 保证金率 | Inverse leverage, i.e. the margin ratio
@@ -318,8 +321,13 @@ class AccountLedger:  # 账户账本：现金/持仓/成本/盈亏 | Account led
             float: 名义本金预算，非负 | Non-negative notional budget.
         """
         if self.leverage <= MIN_LEVERAGE:  # 现货口径：保持旧实现 | Spot: keep the legacy behaviour
-            return max(0.0, self.cash if side == OrderSide.BUY.value else self.equity_at(price))  # 买入看现金，开空看净值 | Cash for buys, equity for shorts
-        return self.free_margin(price) * self.leverage  # 合约口径：可用保证金加杠杆 | Margin trading: free margin times leverage
+            budget = max(0.0, self.cash if side == OrderSide.BUY.value else self.equity_at(price))  # 买入看现金，开空看净值 | Cash for buys, equity for shorts
+        else:  # 合约口径：可用保证金加杠杆 | Margin trading: free margin times leverage
+            budget = self.free_margin(price) * self.leverage  # 可用保证金×杠杆 | Free margin times leverage
+        # 单笔名义额上限（G7）：三模式定仓统一在此收口；0 表示不启用
+        if self.max_order_notional > 0:  # 配置了上限 | Cap configured
+            budget = min(budget, float(self.max_order_notional))  # 购买力不超过单笔上限 | Cap buying power
+        return budget  # 返回预算 | Return budget
 
     def liquidation_price(self) -> float:  # 理论强平价 | Theoretical liquidation price
         """计算当前持仓的理论强平价 | Compute the theoretical liquidation price.
