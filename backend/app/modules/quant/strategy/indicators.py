@@ -11,6 +11,8 @@
     - 返回值与输入等长，前置未成熟位为 None | Return values aligned with input; leading immature positions are None.
 """
 
+import math  # 导入数学库（标准差）| Import math for standard deviation
+
 # 说明：本模块对指标周期做统一的正数校验，避免除零或无效窗口 | Note: this module uniformly validates that period is positive to avoid division by zero or invalid windows.
 
 
@@ -107,3 +109,155 @@ def rsi(values: list[float], period: int = 14) -> list[float | None]:  # 相对�
         avg_loss = (avg_loss * (period - 1) + max(-delta, 0.0)) / period  # Wilder 平滑平均跌幅 | Wilder-smoothed average loss
         result[index] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)  # 计算并写入当前 RSI | Compute and write current RSI
     return result  # 返回 RSI 序列 | Return the RSI series
+
+
+def stddev(values: list[float], period: int) -> list[float | None]:
+    """滚动标准差（总体标准差，除以 N），窗口未填满处为 None。
+
+    参数 | Parameters:
+        values: 输入数值序列 | Input numeric series.
+        period: 窗口周期，必须为正 | Window period, must be positive.
+
+    返回 | Returns:
+        list[float | None]: 与输入等长的标准差序列 | Stddev series aligned with input.
+    """
+    if period <= 0:  # 校验周期 | Validate period
+        raise ValueError("period 必须大于 0")  # 非法周期 | Invalid
+    result: list[float | None] = []  # 结果序列 | Result series
+    for index in range(len(values)):  # 逐点计算 | Compute point by point
+        if index < period - 1:  # 窗口未成熟 | Window not mature
+            result.append(None)  # 填 None | Append None
+            continue  # 下一点 | Next
+        window = values[index - period + 1 : index + 1]  # 取窗口 | Take window
+        mean = sum(window) / period  # 窗口均值 | Window mean
+        variance = sum((v - mean) ** 2 for v in window) / period  # 总体方差 | Population variance
+        result.append(math.sqrt(variance))  # 标准差 | Standard deviation
+    return result  # 返回 | Return
+
+
+def macd(values: list[float], fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """MACD：返回 (DIF, DEA, MACD柱) 三条等长序列。
+
+    DIF = EMA(fast) - EMA(slow)；DEA = DIF 的 signal 期 EMA；
+    MACD 柱 = 2 × (DIF - DEA)。前期数据不足处为 None。
+
+    参数 | Parameters:
+        values: 输入收盘价序列 | Close price series.
+        fast/slow/signal: 快线/慢线/信号周期 | Fast/slow/signal periods.
+
+    返回 | Returns:
+        tuple: (DIF 序列, DEA 序列, MACD 柱序列) | (DIF, DEA, histogram) series.
+    """
+    if min(fast, slow, signal) <= 0:  # 校验周期 | Validate periods
+        raise ValueError("周期必须大于 0")  # 非法 | Invalid
+    ema_fast = ema(values, fast)  # 快线 EMA | Fast EMA
+    ema_slow = ema(values, slow)  # 慢线 EMA | Slow EMA
+    dif: list[float | None] = []  # DIF 序列 | DIF series
+    for i in range(len(values)):  # 逐点求差 | Difference point by point
+        a, b = ema_fast[i], ema_slow[i]  # 快慢线值 | Fast/slow values
+        dif.append(a - b if a is not None and b is not None else None)  # DIF | DIF
+    # DEA 是 DIF 的 EMA；把 None 视为缺失，用有效段计算后对齐回填
+    valid = [v for v in dif if v is not None]  # 有效 DIF | Valid DIF values
+    dea_valid = ema(valid, signal)  # 有效段 EMA | EMA over valid values
+    dea: list[float | None] = [None] * len(dif)  # 对齐容器 | Aligned container
+    start = next((i for i, v in enumerate(dif) if v is not None), len(dif))  # 起始位置 | Start index
+    for i, v in enumerate(dea_valid):  # 回填 | Back-fill
+        dea[start + i] = v  # 对齐 | Align
+    hist: list[float | None] = []  # MACD 柱 | Histogram
+    for i in range(len(values)):  # 逐点计算 | Compute point by point
+        d, s = dif[i], dea[i]  # DIF/DEA | DIF/DEA
+        hist.append(2 * (d - s) if d is not None and s is not None else None)  # 柱 | Histogram
+    return dif, dea, hist  # 返回三条序列 | Return three series
+
+
+def bollinger(values: list[float], period: int = 20, num_std: float = 2.0) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """布林带：返回 (中轨, 上轨, 下轨)，中轨为 SMA，上下轨为中轨 ± N×标准差。
+
+    参数 | Parameters:
+        values: 输入价格序列 | Price series.
+        period: 窗口周期 | Window period.
+        num_std: 标准差倍数 | Standard deviation multiplier.
+
+    返回 | Returns:
+        tuple: (中轨, 上轨, 下轨) 三条等长序列 | (middle, upper, lower) series.
+    """
+    if period <= 0:  # 校验周期 | Validate period
+        raise ValueError("period 必须大于 0")  # 非法 | Invalid
+    mid = sma(values, period)  # 中轨 | Middle band
+    dev = stddev(values, period)  # 标准差 | Stddev
+    upper: list[float | None] = []  # 上轨 | Upper band
+    lower: list[float | None] = []  # 下轨 | Lower band
+    for i in range(len(values)):  # 逐点计算 | Compute point by point
+        if mid[i] is None or dev[i] is None:  # 未成熟 | Immature
+            upper.append(None)  # 填 None | Append None
+            lower.append(None)  # 填 None | Append None
+        else:  # 成熟 | Mature
+            upper.append(mid[i] + num_std * dev[i])  # 上轨 | Upper
+            lower.append(mid[i] - num_std * dev[i])  # 下轨 | Lower
+    return mid, upper, lower  # 返回三条序列 | Return three bands
+
+
+def atr(high: list[float], low: list[float], close: list[float], period: int = 14) -> list[float | None]:
+    """平均真实波幅 ATR（Wilder 平滑），窗口未成熟处为 None。
+
+    真实波幅 TR = max(高-低, |高-前收|, |低-前收|)。
+
+    参数 | Parameters:
+        high/low/close: 最高价/最低价/收盘价序列 | High/low/close series.
+        period: 平滑周期 | Smoothing period.
+
+    返回 | Returns:
+        list[float | None]: 与输入等长的 ATR 序列 | ATR series aligned with input.
+    """
+    if period <= 0:  # 校验周期 | Validate period
+        raise ValueError("period 必须大于 0")  # 非法 | Invalid
+    n = min(len(high), len(low), len(close))  # 有效长度 | Valid length
+    result: list[float | None] = [None] * n  # 结果 | Result
+    if n <= period:  # 数据不足 | Not enough data
+        return result  # 全 None | All None
+    trs: list[float] = []  # 真实波幅序列 | True ranges
+    for i in range(n):  # 逐点计算 TR | Compute TR
+        if i == 0:  # 首根无前收 | First bar has no previous close
+            trs.append(high[i] - low[i])  # 高-低 | High-low
+        else:  # 有前收 | Has previous close
+            trs.append(max(high[i] - low[i], abs(high[i] - close[i - 1]), abs(low[i] - close[i - 1])))  # TR 公式 | TR formula
+    prev = sum(trs[:period]) / period  # 初始 ATR | Initial ATR
+    result[period - 1] = prev  # 首个值 | First value
+    for i in range(period, n):  # Wilder 平滑 | Wilder smoothing
+        prev = (prev * (period - 1) + trs[i]) / period  # 递推 | Recursion
+        result[i] = prev  # 写入 | Write
+    return result  # 返回 | Return
+
+
+def kdj(high: list[float], low: list[float], close: list[float], period: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """随机指标 KDJ：返回 (K, D, J) 三条等长序列，前期未成熟处为 None。
+
+    RSV = (收盘 - 近N日最低) / (近N日最高 - 近N日最低) × 100；
+    K = 2/3×前K + 1/3×RSV；D = 2/3×前D + 1/3×K；J = 3K - 2D。
+
+    参数 | Parameters:
+        high/low/close: 价格序列 | Price series.
+        period: 回溯周期 | Look-back period.
+
+    返回 | Returns:
+        tuple: (K, D, J) 三条序列 | (K, D, J) series.
+    """
+    if period <= 0:  # 校验周期 | Validate period
+        raise ValueError("period 必须大于 0")  # 非法 | Invalid
+    n = min(len(high), len(low), len(close))  # 有效长度 | Valid length
+    k_vals: list[float | None] = [None] * n  # K 序列 | K series
+    d_vals: list[float | None] = [None] * n  # D 序列 | D series
+    j_vals: list[float | None] = [None] * n  # J 序列 | J series
+    prev_k, prev_d = 50.0, 50.0  # 初始值 50 | Initial 50
+    for i in range(n):  # 逐点计算 | Compute point by point
+        if i < period - 1:  # 窗口未成熟 | Immature
+            continue  # 跳过 | Skip
+        window_high = max(high[i - period + 1 : i + 1])  # 近N日最高 | N-day high
+        window_low = min(low[i - period + 1 : i + 1])  # 近N日最低 | N-day low
+        rsv = 50.0 if window_high == window_low else (close[i] - window_low) / (window_high - window_low) * 100  # RSV | RSV
+        prev_k = (2 * prev_k + rsv) / 3  # K 平滑 | K smoothing
+        prev_d = (2 * prev_d + prev_k) / 3  # D 平滑 | D smoothing
+        k_vals[i] = prev_k  # 写入 K | Write K
+        d_vals[i] = prev_d  # 写入 D | Write D
+        j_vals[i] = 3 * prev_k - 2 * prev_d  # J | J
+    return k_vals, d_vals, j_vals  # 返回三条序列 | Return three series

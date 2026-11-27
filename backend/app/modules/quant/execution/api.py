@@ -24,7 +24,7 @@ from collections.abc import Callable  # 导入 Callable 类型 | Import Callable
 from typing import Any  # 导入 Any 类型 | Import Any for generic dict/value typing
 
 from ..strategy.api import Candle  # 导入 Candle K 线类型 | Import Candle candle data type
-from ..strategy.indicators import ema, rsi, sma  # 导入指标函数 | Import ema/rsi/sma indicator functions
+from ..strategy.indicators import atr, bollinger, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库（三模式一致）| Import indicator functions
 from ..strategy.trading_base import can_add_position, sizing_qty  # 导入共享决策基元 | Import shared trading primitives
 from .base import AccountLedger, OrderRequest  # 导入账本与订单请求 | Import AccountLedger and OrderRequest
 
@@ -327,6 +327,28 @@ class StrategyAPI:
         - list[float | None]: RSI 序列 | RSI values.
         """
         return rsi(self._closes(), period)  # 用截至当前的收盘价计算 RSI | Compute RSI from closes up to current
+
+    def stddev(self, period: int) -> list[float | None]:
+        """滚动标准差序列（与回测同口径）| Rolling standard deviation series."""
+        return stddev(self._closes(), period)  # 调用标准差指标 | Call stddev
+
+    def macd(self, fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """MACD 序列 (DIF, DEA, 柱) | MACD series."""
+        return macd(self._closes(), fast, slow, signal)  # 调用 MACD 指标 | Call MACD
+
+    def bollinger(self, period: int = 20, num_std: float = 2.0) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """布林带 (中轨, 上轨, 下轨) | Bollinger bands."""
+        return bollinger(self._closes(), period, num_std)  # 调用布林带指标 | Call Bollinger
+
+    def atr(self, period: int = 14) -> list[float | None]:
+        """ATR 序列，基于当前可见 K 线 | ATR series from visible candles."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return atr([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 ATR | Call ATR
+
+    def kdj(self, period: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """KDJ 序列 (K, D, J) | KDJ series."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return kdj([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 KDJ | Call KDJ
 
     def _validate_ratio(self, ratio: float) -> bool:  # 校验仓位比例 | Validate position ratio
         """校验仓位比例 | Validate position ratio.

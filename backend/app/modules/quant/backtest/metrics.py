@@ -55,6 +55,56 @@ def _periods_per_year(curve: list[dict[str, Any]], interval: str) -> float:
     return float(mapping.get(interval, TRADING_DAYS_PER_YEAR))
 
 
+def buy_hold_return(first_price: float, last_price: float) -> float:
+    """买入持有基准收益：首价买入、末价卖出的简单收益率。
+
+    用于超额收益参照（策略收益 - 基准收益），区分 alpha 与市场 beta。
+    非法价格（<=0）返回 0。
+    """
+    if float(first_price) <= 0 or float(last_price) <= 0:  # 非法价格 | Invalid price
+        return 0.0  # 无基准 | No benchmark
+    return float(last_price) / float(first_price) - 1.0  # 基准收益 | Benchmark return
+
+
+def drawdown_periods(curve: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """识别净值曲线的回撤区间：峰值→谷底→修复（对齐 vnpy 回撤图）。
+
+    每段返回 peak_date/peak_equity/trough_date/trough_equity/depth/recovery_date
+    （未修复时 recovery_date 为 None）。
+    """
+    points = [(p.get("date"), float(p["equity"])) for p in curve if p.get("equity") is not None]  # 有效点 | Valid points
+    if not points:  # 空曲线 | Empty curve
+        return []  # 无回撤 | No drawdown
+    periods: list[dict[str, Any]] = []  # 回撤区间列表 | Drawdown periods
+    peak_date, peak_eq = points[0]  # 初始峰值 | Initial peak
+    trough_date, trough_eq = peak_date, peak_eq  # 当前谷底 | Current trough
+    in_drawdown = False  # 是否处于回撤中 | In drawdown
+    for date, eq in points[1:]:  # 逐点扫描 | Scan point by point
+        if eq >= peak_eq:  # 创新高 | New high
+            if in_drawdown:  # 回撤修复 | Drawdown recovered
+                depth = (peak_eq - trough_eq) / peak_eq if peak_eq > 0 else 0.0  # 回撤深度 | Depth
+                periods.append({
+                    "peak_date": peak_date, "peak_equity": peak_eq,
+                    "trough_date": trough_date, "trough_equity": trough_eq,
+                    "depth": round(depth, 6), "recovery_date": date,
+                })  # 记录区间 | Record period
+                in_drawdown = False  # 退出回撤 | Exit drawdown
+            peak_date, peak_eq = date, eq  # 更新峰值 | Update peak
+            trough_date, trough_eq = date, eq  # 重置谷底 | Reset trough
+        else:  # 低于峰值 | Below peak
+            in_drawdown = True  # 进入回撤 | Enter drawdown
+            if eq < trough_eq:  # 新低 | New trough
+                trough_date, trough_eq = date, eq  # 更新谷底 | Update trough
+    if in_drawdown:  # 结束时仍未修复 | Unrecovered drawdown at end
+        depth = (peak_eq - trough_eq) / peak_eq if peak_eq > 0 else 0.0  # 回撤深度 | Depth
+        periods.append({
+            "peak_date": peak_date, "peak_equity": peak_eq,
+            "trough_date": trough_date, "trough_equity": trough_eq,
+            "depth": round(depth, 6), "recovery_date": None,
+        })  # 记录未修复区间 | Record unrecovered period
+    return periods  # 返回所有区间 | Return all periods
+
+
 def _std(values: list[float]) -> float:
     """样本标准差（n-1），不足 2 个样本返回 0。"""
     if len(values) < 2:
@@ -71,6 +121,7 @@ def calculate_enhanced_metrics(
     interval: str = "1d",
     risk_free_rate: float = 0.0,
     max_drawdown: float = 0.0,
+    benchmark_return: float | None = None,  # 基准收益（如 buy&hold），用于超额收益 | Benchmark return for excess
 ) -> dict[str, float]:
     """计算增强型风险收益指标。
 
@@ -93,7 +144,17 @@ def calculate_enhanced_metrics(
         "var_95": 0.0,
         "cvar_95": 0.0,
         "expectancy": 0.0,
+        "benchmark_return": 0.0,  # 基准收益 | Benchmark return
+        "excess_return": 0.0,  # 超额收益 | Excess return
     }
+
+    # 基准对比：策略总收益 - 基准收益，区分 alpha 与市场 beta
+    if benchmark_return is not None and curve:  # 提供基准且有净值数据 | Benchmark provided
+        values = _equity_values(curve)  # 净值序列 | Equity values
+        if len(values) >= 2 and values[0] > 0:  # 可计算总收益 | Can compute total return
+            strategy_return = values[-1] / values[0] - 1.0  # 策略总收益 | Strategy total return
+            result["benchmark_return"] = round(float(benchmark_return), 6)  # 记录基准 | Record benchmark
+            result["excess_return"] = round(strategy_return - float(benchmark_return), 6)  # 超额 | Excess
 
     returns = _period_returns(curve)
     if not returns:

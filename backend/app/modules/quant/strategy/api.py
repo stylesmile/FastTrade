@@ -26,7 +26,7 @@ from typing import Any  # 导入 Any 类型 | Import Any type for loosely-typed 
 
 from ..execution.base import AccountLedger, Fill, OrderRequest  # 导入统一账本/成交/订单请求 | Import the shared ledger, fill and order request
 from ..execution.risk import RiskSettings  # 导入风控配置 | Import risk settings
-from .indicators import ema, rsi, sma  # 导入 SMA/EMA/RSI 指标 | Import SMA/EMA/RSI indicator functions
+from .indicators import atr, bollinger, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库 | Import indicator functions
 from .trading_base import can_add_position, normalize_qty_by_step, sizing_qty  # 导入共享决策基元（含 LOT_SIZE 规整 P1）| Import shared primitives incl. lot normalization
 
 
@@ -532,6 +532,28 @@ class TradeAPI:
             取 _closes() 结果传给 indicators.rsi | Pass _closes() result to indicators.rsi.
         """
         return rsi(self._closes(), period)  # 调用 RSI 指标函数 | Call the RSI indicator function
+
+    def stddev(self, period: int) -> list[float | None]:
+        """滚动标准差序列（无未来数据）| Rolling standard deviation series."""
+        return stddev(self._closes(), period)  # 调用标准差指标 | Call stddev
+
+    def macd(self, fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """MACD 序列 (DIF, DEA, 柱)，基于无未来数据的收盘价 | MACD series."""
+        return macd(self._closes(), fast, slow, signal)  # 调用 MACD 指标 | Call MACD
+
+    def bollinger(self, period: int = 20, num_std: float = 2.0) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """布林带 (中轨, 上轨, 下轨) | Bollinger bands."""
+        return bollinger(self._closes(), period, num_std)  # 调用布林带指标 | Call Bollinger
+
+    def atr(self, period: int = 14) -> list[float | None]:
+        """ATR 序列，基于当前可见 K 线的高低收 | ATR series from visible candles."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return atr([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 ATR | Call ATR
+
+    def kdj(self, period: int = 9) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """KDJ 序列 (K, D, J)，基于当前可见 K 线 | KDJ series."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return kdj([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 KDJ | Call KDJ
 
     def _last(self, values: list[float | None]) -> float | None:  # 取序列最后一个值 | Take last value of series
         """取序列最后一个有效值 | Take the last value of a series.

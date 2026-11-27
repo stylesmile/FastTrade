@@ -70,6 +70,58 @@
       </div>
     </el-card>
 
+    <!-- 参数寻优（对齐 vnpy cta_backtester）：对单个数据集网格/随机搜索最优参数 -->
+    <el-card shadow="never" v-loading="optimizing">
+      <template #header>
+        <div class="flex items-center justify-between">
+          <span class="font-semibold">参数寻优</span>
+          <span class="text-xs text-gray-500">策略需声明 param_space 类属性；按验证集收益优先排序</span>
+        </div>
+      </template>
+      <el-form :model="optForm" label-width="100px" inline>
+        <el-form-item label="数据集">
+          <el-select v-model="optForm.dataset_id" filterable placeholder="选择数据集" style="width: 280px">
+            <el-option v-for="item in datasetOptions" :key="item.id" :label="`${item.symbol} · ${item.interval} · ${marketText(item.market)}`" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="策略">
+          <el-select v-model="optForm.strategy_name" filterable placeholder="选择策略" style="width: 220px">
+            <el-option v-for="item in strategies" :key="item.name" :label="item.name" :value="item.name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="模式">
+          <el-select v-model="optForm.mode" style="width: 110px">
+            <el-option label="网格" value="grid" />
+            <el-option label="随机" value="random" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="optForm.mode === 'random'" label="采样数">
+          <el-input-number v-model="optForm.trials" :min="1" :max="500" style="width: 120px" />
+        </el-form-item>
+        <el-form-item label="目标">
+          <el-select v-model="optForm.objective" style="width: 130px">
+            <el-option label="夏普" value="sharpe" />
+            <el-option label="总收益" value="total_return" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="optimizing" :disabled="!optForm.dataset_id || !optForm.strategy_name" @click="handleOptimize">开始寻优</el-button>
+        </el-form-item>
+      </el-form>
+      <div v-if="optResults.length" class="mt-2">
+        <div class="text-xs text-gray-500 mb-1">共 {{ optResults.length }} 组参数，按验证集收益优先排序</div>
+        <el-table :data="optResults" border stripe size="small" max-height="300">
+          <el-table-column type="index" label="#" width="50" />
+          <el-table-column label="参数" min-width="240">
+            <template #default="{ row }">{{ JSON.stringify(row.params) }}</template>
+          </el-table-column>
+          <el-table-column prop="objective" label="目标值" width="120" :formatter="(r: any) => r.objective.toFixed(4)" />
+          <el-table-column prop="total_return" label="训练收益" width="120" :formatter="(r: any) => formatPercent(r.total_return)" />
+          <el-table-column prop="validation_return" label="验证收益" width="120" :formatter="(r: any) => r.validation_return == null ? '-' : formatPercent(r.validation_return)" />
+        </el-table>
+      </div>
+    </el-card>
+
     <el-card v-if="results.length" shadow="never" v-loading="running">
       <template #header>
         <div class="flex items-center justify-between">
@@ -204,6 +256,8 @@ import EquityChart from "@/components/quant/EquityChart.vue";
 import QuantBacktestAPI, {
   type QuantBacktestTable,
   type QuantStrategyTable,
+  type QuantOptimizeForm,
+  type QuantOptimizeResult,
 } from "@api/module_quant/backtest.ts";
 import QuantDataAPI, { type QuantDatasetTable } from "@api/module_quant/data.ts";
 
@@ -221,6 +275,16 @@ const form = ref({
   leverage: 1,
 });
 const running = ref(false);
+// 参数寻优状态
+const optimizing = ref(false);
+const optResults = ref<QuantOptimizeResult[]>([]);
+const optForm = ref<QuantOptimizeForm>({
+  dataset_id: 0,
+  strategy_name: "",
+  mode: "grid",
+  trials: 20,
+  objective: "sharpe",
+});
 const listLoading = ref(false);
 const recordPage = ref(1);
 const recordPageSize = ref(50);
@@ -294,6 +358,22 @@ const fetchRecords = async () => {
     recordPage.value = 1;
   } finally {
     listLoading.value = false;
+  }
+};
+
+/** 参数寻优：提交寻优请求并展示排序结果。 */
+const handleOptimize = async () => {
+  if (!optForm.value.dataset_id || !optForm.value.strategy_name) {
+    ElMessage.warning("请选择数据集和策略");
+    return;
+  }
+  optimizing.value = true;
+  try {
+    const { data: res } = await QuantBacktestAPI.optimize({ ...optForm.value });
+    optResults.value = res?.data ?? [];
+    ElMessage.success(res?.msg ?? `寻优完成：${optResults.value.length} 组参数`);
+  } finally {
+    optimizing.value = false;
   }
 };
 

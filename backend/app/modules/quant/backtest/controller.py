@@ -13,8 +13,8 @@ from app.core.base_schema import AuthSchema  # 导入认证信息模型 | Import
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限校验与数据库会话依赖 | Import permission and DB session dependencies
 from app.core.router_class import OperationLogRoute  # 导入带操作日志的自定义路由类 | Import the custom route class with operation logging
 
-from ..schema import QuantBacktestCreateSchema, QuantBacktestOutSchema  # 导入回测请求/响应模型 | Import backtest request/response schemas
-from .service import create_backtests, delete_backtest, get_backtest, list_backtests  # 导入回测服务函数 | Import backtest service functions
+from ..schema import QuantBacktestCreateSchema, QuantBacktestOutSchema, QuantOptimizeSchema  # 导入回测/优化请求响应模型 | Import backtest/optimize schemas
+from .service import create_backtests, delete_backtest, get_backtest, list_backtests, optimize_strategy  # 导入回测服务函数 | Import backtest service functions
 
 QuantBacktestRouter = APIRouter(route_class=OperationLogRoute, prefix="/backtest", tags=["量化-回测"])  # 创建回测路由器，带操作日志、前缀与标签 | Create the backtest router with logging, prefix and tags
 
@@ -46,6 +46,21 @@ async def run_quant_backtest_controller(  # 执行回测控制器 | Backtest exe
     failed = sum(1 for item in items if item.status == 2)  # 统计失败记录数 | Count failed records
     message = f"回测完成：{len(items) - failed} 成功" + (f"，{failed} 失败" if failed else "")  # 构造提示信息，含成功/失败数量 | Build the message with success/failure counts
     return SuccessResponse(data=[QuantBacktestOutSchema.model_validate(item) for item in items], msg=message)  # 把 ORM 对象转成响应模型并返回 | Convert ORM objects to response models and return
+
+
+@QuantBacktestRouter.post(  # 参数优化端点（对齐 vnpy cta_backtester）| Parameter optimization endpoint
+    "/optimize",  # 相对路径 | Relative path
+    summary="策略参数寻优（grid/random）",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[list[dict]],  # 响应模型：排序后的结果列表 | Response model: ranked results
+)
+async def optimize_quant_strategy_controller(
+    data: QuantOptimizeSchema,  # 请求体：寻优参数 | Request body: optimize params
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:backtest:run"]))],  # 需回测执行权限 | Requires backtest:run
+    db: Annotated[AsyncSession, Depends(db_getter)],  # 只读会话 | Read-only session
+):
+    """对数据集与策略执行参数寻优，返回按验证集收益优先排序的结果。"""
+    results = await optimize_strategy(data, db)  # 调用服务执行寻优 | Call optimizer service
+    return SuccessResponse(data=results, msg=f"寻优完成，共 {len(results)} 组参数")  # 返回结果 | Return results
 
 
 @QuantBacktestRouter.get(  # 注册 GET 路由：回测记录列表 | Register GET route: list backtests

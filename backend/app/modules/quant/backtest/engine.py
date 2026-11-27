@@ -16,10 +16,11 @@ from typing import Any  # 导入 Any，用于结果字典的宽松类型标注 |
 from app.core.exceptions import CustomException  # 导入业务异常类，用于统一抛出可展示给前端的错误 | Import business exception for user-facing errors
 from app.core.logger import logger  # 导入日志对象，用于模式冲突告警 | Import logger for mode-conflict warnings
 
+from ..data.quality import check_data_quality  # 导入数据质量检查 | Import data-quality check
 from ..execution.risk import RiskSettings  # 导入风控配置（与实盘共享）| Import risk settings shared with live mode
 from ..strategy.api import Candle, Strategy, TradeAPI  # 导入 K 线、策略基类与交易 API（回测撮合核心）| Import Candle, Strategy base and TradeAPI (matching core)
 from ..strategy.trading_base import bar_is_closed, parse_bar_time  # 导入收盘判定与时间解析 | Import the bar-closure check and timestamp parser
-from .metrics import calculate_enhanced_metrics  # 导入增强型风险收益指标（Sharpe/Sortino 等）| Import enhanced performance metrics
+from .metrics import buy_hold_return, calculate_enhanced_metrics, drawdown_periods  # 导入增强指标与回撤/基准分析 | Import enhanced metrics, drawdown and benchmark helpers
 
 CSV_COLUMNS = ["date", "open", "high", "low", "close", "volume"]  # CSV 必需的六列：时间/开/高/低/收/量 | Required CSV columns: date/open/high/low/close/volume
 
@@ -371,11 +372,15 @@ def run_backtest(
     annualized_return = _annualized_return(final_equity, initial_cash, first_date, last_date)  # 精确天数年化（G8）| Exact-day annualization
 
     max_drawdown = _max_drawdown(api.equity_curve)  # 最大回撤（增强指标 Calmar 也会复用）| Max drawdown (also reused by Calmar)
+    # buy&hold 基准（对齐 vnpy）：首根开盘买入、末根收盘卖出，用于超额收益参照
+    benchmark = buy_hold_return(candles[0].open, candles[-1].close)  # 基准收益 | Benchmark return
+    drawdowns = drawdown_periods(api.equity_curve)  # 回撤区间（起止/谷底/修复）| Drawdown periods
     enhanced = calculate_enhanced_metrics(  # 计算增强型风险收益指标 | Compute enhanced performance metrics
         api.equity_curve,  # 净值曲线 | Equity curve
         [asdict(trade) for trade in api.trades],  # 成交明细（含 pnl） | Trade details with pnl
         interval=interval,  # K 线周期用于年化换算 | Candle interval for annualization
         max_drawdown=max_drawdown,  # 复用已算出的最大回撤 | Reuse the computed max drawdown
+        benchmark_return=benchmark,  # 基准收益，计算超额收益 | Benchmark for excess return
     )  # 增强指标计算结束 | End of enhanced metrics
 
     return {  # 组装回测结果字典 | Assemble the backtest result dictionary
@@ -387,7 +392,9 @@ def run_backtest(
         "total_return": round(total_return, 6),  # 总收益率 | Total return
         "annualized_return": round(annualized_return, 6),  # 年化收益率 | Annualized return
         "max_drawdown": round(max_drawdown, 6),  # 最大回撤 | Maximum drawdown
-        **enhanced,  # 增强指标：sharpe/sortino/calmar_ratio/profit_factor/var_95/cvar_95/expectancy | Enhanced metrics
+        "buy_hold_return": round(benchmark, 6),  # buy&hold 基准收益 | Buy-and-hold benchmark
+        "drawdown_periods": drawdowns,  # 回撤区间列表（峰/谷/修复）| Drawdown periods
+        **enhanced,  # 增强指标：sharpe/sortino/calmar_ratio/profit_factor/var_95/cvar_95/expectancy/benchmark/excess | Enhanced metrics
         "trade_count": len(api.trades),  # 成交总笔数 | Total number of trades
         "closed_trade_count": len(closed_trades),  # 已平仓笔数 | Number of closed trades
         "win_rate": round(len(win_trades) / len(closed_trades), 6) if closed_trades else 0.0,  # 胜率；无平仓单时为 0 | Win rate; 0 when no closed trades
@@ -397,6 +404,7 @@ def run_backtest(
         "candle_count": len(candles),  # K 线总数 | Total number of candles
         "warmup_candles": warmup,  # 预热根数 | Number of warmup candles
         "dropped_unclosed": dropped_unclosed,  # 被丢弃的未收盘根数 | Dropped unclosed bars
+        "data_quality": check_data_quality(candles, interval=interval),  # 数据质量报告（脏数据可见）| Data-quality report
         "fill_basis": "next_open",  # 常规成交口径：下一根开盘 | Regular fill basis: next open
         "final_fill_basis": final_fill_basis,  # 末根口径：close/skip | Final-bar basis
         "funding_rate": funding_rate,  # 本次资金费率（P4），便于审计 | Funding rate for auditability

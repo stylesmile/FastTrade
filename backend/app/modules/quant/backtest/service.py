@@ -11,9 +11,10 @@ from app.core.exceptions import CustomException  # 导入业务异常类 | Impor
 
 from ..data.service import get_dataset, resolve_dataset_csv  # 导入数据集查询与 CSV 路径解析函数 | Import dataset lookup and CSV path resolution helpers
 from ..model import QuantBacktestModel  # 导入回测记录 ORM 模型 | Import the backtest record ORM model
-from ..schema import QuantBacktestCreateSchema  # 导入回测创建参数模型 | Import the backtest creation schema
+from ..schema import QuantBacktestCreateSchema, QuantOptimizeSchema  # 导入回测/优化参数模型 | Import backtest and optimize schemas
 from ..strategy.loader import load_strategy  # 导入策略动态加载函数 | Import the strategy dynamic loader
 from .engine import load_candles, run_backtest  # 导入 K 线加载与回测执行函数 | Import candle loading and backtest execution functions
+from .optimizer import optimize_parameters  # 导入参数寻优函数 | Import parameter optimizer
 
 
 def _naive_utc() -> datetime:
@@ -179,6 +180,49 @@ async def list_backtests(db: AsyncSession, *, limit: int = 100) -> list[QuantBac
         .limit(limit)  # 限制返回条数 | Limit the number of rows
     )  # 查询构造结束 | End of query construction
     return list((await db.execute(stmt)).scalars().all())  # 执行查询并把结果转成列表 | Execute the query and convert scalars to a list
+
+
+async def optimize_strategy(params: QuantOptimizeSchema, db: AsyncSession) -> list[dict]:
+    """对指定数据集与策略执行参数寻优（对齐 vnpy cta_backtester），返回排序后的结果。
+
+    参数:
+        params: 寻优请求参数 | Optimization request.
+        db: 数据库会话 | DB session.
+
+    返回:
+        list[dict]: 每组参数的 (params/objective/total_return/validation_return/metrics) | Ranked results.
+    """
+    dataset = await get_dataset(db, params.dataset_id)  # 查询数据集 | Fetch dataset
+    csv_path = resolve_dataset_csv(dataset.file_path)  # 解析 CSV 路径 | Resolve CSV path
+    candles = await asyncio.to_thread(load_candles, csv_path)  # 加载 K 线 | Load candles
+    info = load_strategy(params.strategy_name)  # 加载策略类（缺 param_space 会由 optimizer 报错）| Load strategy class
+
+    results = await asyncio.to_thread(  # CPU 密集寻优放线程 | Run optimizer in a thread
+        optimize_parameters,  # 寻优函数 | Optimizer function
+        candles,  # K 线 | Candles
+        info.cls,  # 策略类 | Strategy class
+        mode=params.mode,  # 寻优模式 | Search mode
+        trials=params.trials,  # 采样次数 | Trials
+        seed=params.seed,  # 随机种子 | Seed
+        train_ratio=params.train_ratio,  # 训练占比 | Train ratio
+        objective=params.objective,  # 排序目标 | Objective
+        symbol=dataset.symbol,  # 交易对 | Symbol
+        interval=dataset.interval,  # 周期 | Interval
+        initial_cash=params.initial_cash,  # 初始资金 | Initial capital
+        fee_rate=params.fee_rate,  # 手续费率 | Fee rate
+        slippage=params.slippage,  # 滑点 | Slippage
+    )  # 寻优结束 | End of optimization
+    # dataclass 转 dict 供 JSON 响应 | Convert dataclasses to dicts for JSON response
+    return [  # 列表推导 | List comprehension
+        {  # 单条结果 | Single result
+            "params": r.params,  # 参数组合 | Parameter set
+            "objective": r.objective,  # 目标值 | Objective value
+            "total_return": r.total_return,  # 训练集收益 | Train return
+            "validation_return": r.validation_return,  # 验证集收益 | Validation return
+            "metrics": r.metrics,  # 附带指标 | Extra metrics
+        }  # 单条结束 | End
+        for r in results  # 遍历结果 | Iterate results
+    ]  # 返回列表 | Return list
 
 
 async def get_backtest(db: AsyncSession, backtest_id: int) -> QuantBacktestModel:

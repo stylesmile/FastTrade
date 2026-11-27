@@ -30,6 +30,15 @@ export const QuantBacktestAPI = {
     });
   },
 
+  /** 策略参数寻优（对齐 vnpy cta_backtester） */
+  optimize(body: QuantOptimizeForm) {
+    return request<ApiResponse<QuantOptimizeResult[]>>({
+      url: `${API_PATH}/backtest/optimize`,
+      method: "post",
+      data: body,
+    });
+  },
+
   /** 查询回测详情 */
   detail(id: number) {
     return request<ApiResponse<QuantBacktestTable>>({
@@ -67,6 +76,29 @@ export interface QuantBacktestForm {
   /** 杠杆倍数，1=现货全额，>1=合约保证金（仅合约数据集生效） */
   leverage?: number;
   description?: string;
+}
+
+/** 参数寻优请求 */
+export interface QuantOptimizeForm {
+  dataset_id: number;
+  strategy_name: string;
+  mode?: "grid" | "random";
+  trials?: number;
+  seed?: number;
+  train_ratio?: number;
+  objective?: "sharpe" | "total_return";
+  initial_cash?: number;
+  fee_rate?: number;
+  slippage?: number;
+}
+
+/** 参数寻优结果 */
+export interface QuantOptimizeResult {
+  params: Record<string, string | number | boolean>;
+  objective: number;
+  total_return: number;
+  validation_return: number | null;
+  metrics: Record<string, number>;
 }
 
 export interface QuantTradeRecord {

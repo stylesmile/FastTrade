@@ -233,6 +233,21 @@ class QuantBacktestOutSchema(BaseModel):
     created_time: DateTimeStr | None = Field(default=None, description="创建时间")  # 创建时间 | Creation time
 
 
+class QuantOptimizeSchema(BaseModel):
+    """参数优化请求 | Parameter optimization request."""
+
+    dataset_id: int = Field(description="数据集 ID（提供其 K 线用于寻优）")  # 数据集 ID | Dataset id
+    strategy_name: str = Field(description="策略类名，需声明 param_space")  # 策略类名 | Strategy class name
+    mode: Literal["grid", "random"] = Field(default="grid", description="寻优模式：grid-全组合，random-随机采样")  # 寻优模式 | Search mode
+    trials: int = Field(default=20, ge=1, le=500, description="random 模式采样次数")  # 采样次数 | Random trials
+    seed: int = Field(default=42, description="随机种子，保证可复现")  # 随机种子 | Random seed
+    train_ratio: float = Field(default=0.7, gt=0, lt=1, description="训练集占比，剩余为验证集")  # 训练占比 | Train ratio
+    objective: Literal["sharpe", "total_return"] = Field(default="sharpe", description="排序目标")  # 目标函数 | Objective
+    initial_cash: float = Field(default=10000.0, gt=0, description="初始资金")  # 初始资金 | Initial capital
+    fee_rate: float = Field(default=0.001, ge=0, le=0.1, description="手续费率")  # 手续费率 | Fee rate
+    slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例")  # 滑点比例 | Slippage
+
+
 class QuantLiveStrategyCreateSchema(QuantIntervalValidatorMixin):
     """创建实时策略实例参数（模拟盘/实盘共用）| Live strategy creation parameters (paper/live shared)."""
 
