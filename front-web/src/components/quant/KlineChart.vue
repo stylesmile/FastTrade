@@ -47,6 +47,15 @@ const MFI_COLOR = "#2e7d32";
 const UP = "#ef5350"; // 中国习惯：涨红
 const DOWN = "#26a69a"; // 跌绿
 
+/** HTML 转义：tooltip 用 innerHTML 渲染，外部数据（如 CSV 的 date）必须先转义，防存储型 XSS。 */
+const escapeHtml = (text: string): string =>
+  String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 /** 价格格式化：按量级保留合适小数位。 */
 const fmtPrice = (value: number): string => {
   const abs = Math.abs(value);
@@ -333,7 +342,7 @@ const render = () => {
             mfiValues ? line("MFI14", mfiValues[index], MFI_COLOR) : "",
           ].join("");
           return `<div style="line-height:1.75;min-width:180px">
-            <div style="font-weight:600;margin-bottom:2px">${item.date.replace("T", " ").slice(0, 19)}</div>
+            <div style="font-weight:600;margin-bottom:2px">${escapeHtml(item.date.replace("T", " ").slice(0, 19))}</div>
             <div>开盘 <b>${fmtPrice(item.open)}</b>　最高 <b>${fmtPrice(item.high)}</b></div>
             <div>最低 <b>${fmtPrice(item.low)}</b>　收盘 <b style="color:${color}">${fmtPrice(item.close)}</b></div>
             <div>涨跌 <b style="color:${color}">${sign}${change.toFixed(2)}%</b></div>
