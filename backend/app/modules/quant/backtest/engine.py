@@ -108,6 +108,25 @@ def _max_drawdown(curve: list[dict[str, Any]]) -> float:
     return worst  # 返回最大回撤 | Return the maximum drawdown
 
 
+def _annualized_return(
+    final_equity: float,
+    initial_cash: float,
+    first_date: datetime,
+    last_date: datetime,
+) -> float:
+    """按精确日历天数计算年化收益（G8）。
+
+    `.days` 会把 6 小时压成 0 天（再 max(1) 变 1 天），导致年化放大 365 倍。
+    这里用 total_seconds()/86400 得到精确天数；首尾同时间时返回 0 避免除零。
+    """
+    if final_equity <= 0 or initial_cash <= 0:  # 权益非正按 -100% | Non-positive equity
+        return -1.0  # 亏光 | Total loss
+    days = (last_date - first_date).total_seconds() / 86400.0  # 精确天数（含小数）| Exact calendar days
+    if days <= 0:  # 同时间或无跨度 | No time span
+        return 0.0  # 不年化 | No annualization
+    return float((final_equity / initial_cash) ** (365.0 / days) - 1.0)  # 复利年化 | Compounded annualization
+
+
 def _infer_mode(strategy_cls: type[Strategy]) -> str:  # 按策略实现推断运行模式 | Infer the run mode from the strategy implementation
     """按策略实际重写的方法推断运行模式 | Infer the run mode from the overridden methods.
 
@@ -349,8 +368,7 @@ def run_backtest(
 
     first_date = datetime.fromisoformat(candles[0].date)  # 首根 K 线时间 | First candle time
     last_date = datetime.fromisoformat(candles[-1].date)  # 末根 K 线时间 | Last candle time
-    days = max(1, (last_date - first_date).days)  # 回测天数，至少 1 天避免除零 | Backtest duration in days, at least 1 to avoid division by zero
-    annualized_return = (final_equity / initial_cash) ** (365 / days) - 1 if final_equity > 0 else -1.0  # 年化收益（复利）；权益为负按 -100% 处理 | Annualized (compounded) return; -100% if equity is non-positive
+    annualized_return = _annualized_return(final_equity, initial_cash, first_date, last_date)  # 精确天数年化（G8）| Exact-day annualization
 
     max_drawdown = _max_drawdown(api.equity_curve)  # 最大回撤（增强指标 Calmar 也会复用）| Max drawdown (also reused by Calmar)
     enhanced = calculate_enhanced_metrics(  # 计算增强型风险收益指标 | Compute enhanced performance metrics

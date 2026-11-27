@@ -91,6 +91,9 @@ class StrategyAPI:
         self.timestamp = timestamp  # 保存时间标签 | Store the timestamp label
         self.allow_short = allow_short  # 保存是否允许做空的开关 | Store the shorting-allowed flag
         self.allow_add = allow_add  # 保存是否允许重复开仓的开关 | Store the pyramiding flag
+        # 禁止开仓（G1）：对账失败/账户风控 BLOCK 时由 runner 注入，只挡开仓、放平仓。
+        # 此前 StrategyAPI 无此属性，runner 设置后被忽略，实盘仍按虚拟本金下真实单。
+        self.entries_blocked = False  # 是否禁止开仓 | Whether entries are blocked
         self.bar_ts = bar_ts or timestamp  # 保存当前信号 bar 时间戳 | Store the signal bar timestamp
         self._seq = 0  # 下单序号，用于生成唯一 client_order_id | Order sequence for unique client order ids
         self._pending_qty: dict[str, float] = {"buy": 0.0, "sellshort": 0.0}  # 未成交挂单数量（门控用）| Unfilled quantities per entry side
@@ -260,6 +263,10 @@ class StrategyAPI:
         返回 | Returns:
         - bool: 允许开仓返回 True | True when an entry is allowed.
         """
+        # 对账失败/账户风控 BLOCK 时禁止开仓（G1）：只影响本门控，平仓方法不走这里，
+        # 因此止损/熔断/平仓仍可正常下单，让敞口收敛。
+        if self.entries_blocked:  # 开仓被全局禁止 | Entries globally blocked
+            return False  # 拒绝开仓 | Reject entry
         pending = self._pending_qty.get(side, 0.0)  # 取该方向未成交挂单量 | Pending quantity on that side
         # 本 tick 已受理但未成交的平仓单会释放同向持仓，先扣掉再判门控，否则反手信号必然被拒
         # Closing orders accepted in this tick free the same-side position once they fill, so

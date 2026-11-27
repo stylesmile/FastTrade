@@ -41,10 +41,17 @@ def _periods_per_year(curve: list[dict[str, Any]], interval: str) -> float:
         "15m": 365 * 24 * 4,
         "30m": 365 * 24 * 2,
         "1h": 365 * 24,
+        "2h": 365 * 12,
         "4h": 365 * 6,
+        "6h": 365 * 4,
+        "8h": 365 * 3,
+        "12h": 365 * 2,
         "1d": 365,
+        "3d": 365 / 3,
         "1w": 52,
+        "1M": 12,  # 月线按 12 期/年（与 trading_base 的 30 天月近似一致）
     }
+    # 未知周期才回退日线（不应发生在 schema 合法周期内，兜底防御）
     return float(mapping.get(interval, TRADING_DAYS_PER_YEAR))
 
 

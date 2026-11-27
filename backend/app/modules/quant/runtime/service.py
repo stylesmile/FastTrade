@@ -436,6 +436,7 @@ async def create_live_strategy(
         max_position_notional=float(getattr(params, "max_position_notional", 0.0) or 0.0),  # 持仓上限 | Position cap
         max_order_notional=float(getattr(params, "max_order_notional", 0.0) or 0.0),  # 单笔上限 | Order cap
         daily_start_equity=float(params.initial_cash),  # 当日起始净值基准 | Daily start equity baseline
+        daily_start_date=datetime.now(UTC).strftime("%Y-%m-%d"),  # 基准日期（跨日重置 G7）| Baseline date
     )
     # 组装 ORM 对象：填充基础字段、账户快照、加密密钥与审计字段
     # Assemble the ORM object: base fields, account snapshot, encrypted secrets and audit fields.
@@ -600,6 +601,23 @@ async def delete_live_strategy(strategy_id: int, *, db: AsyncSession) -> None:
     obj = await get_live_strategy(strategy_id, db)  # 查询实例（不存在则抛异常）| Fetch instance or raise
     obj.is_deleted = True  # 标记逻辑删除 | Mark as soft-deleted
     await db.commit()  # 提交删除 | Commit the deletion
+
+
+def refresh_daily_start_equity(account: dict, current_equity: float, today: str | None = None) -> dict:
+    """跨日重置当日起始净值基准（G7 #2）。
+
+    单日亏损上限应基于"当日开始时的净值"。若快照里的基准日期不是今天，
+    说明已跨日，需用当前净值作为新的日初基准；同日则保持不变。
+    返回更新后的 account 字典副本（不修改入参）。
+    """
+    from datetime import UTC, datetime  # 延迟导入 | Lazy import
+
+    result = dict(account or {})  # 复制 | Copy
+    day = today or datetime.now(UTC).strftime("%Y-%m-%d")  # 当天日期 | Today
+    if result.get("daily_start_date") != day:  # 跨日或首次 | New day or first time
+        result["daily_start_date"] = day  # 记录日期 | Record date
+        result["daily_start_equity"] = float(current_equity)  # 以当前净值为日初基准 | Reset baseline
+    return result  # 返回结果 | Return
 
 
 def account_risk_limits(obj: Any) -> AccountRiskLimits:
@@ -1106,6 +1124,11 @@ async def _run_strategy_tick_impl(
         try:
             account = dict(obj.account or {})  # 账户快照 | Account snapshot
             equity_now = float(account.get("equity") or account.get("initial_cash") or 0.0)  # 当前净值 | Current equity
+            # 跨日重置日初净值基准（G7）：单日亏损上限应基于当日净值，而非累计亏损
+            refreshed = refresh_daily_start_equity(account, equity_now)  # 刷新日初基准 | Refresh baseline
+            if refreshed != account:  # 有变化才写回 | Write back only when changed
+                account = refreshed  # 使用新快照 | Use refreshed snapshot
+                obj.account = refreshed  # 持久化新基准 | Persist new baseline
             long_qty = float(account.get("long_qty") or 0.0)  # 多头持仓 | Long quantity
             short_qty = float(account.get("short_qty") or 0.0)  # 空头持仓 | Short quantity
             price_now = float((obj.last_result or {}).get("price") or 0.0)  # 最近价格 | Latest price
@@ -1235,7 +1258,11 @@ async def _run_strategy_tick_impl(
                 {"side": str(getattr(row, "side", "") or ""), "qty": float(getattr(row, "qty", 0.0) or 0.0)}
                 for row in rows
             ]  # 转成复算输入 | Convert to replay input
-            report = check_paper_consistency(ledger_long_qty=float((obj.account or {}).get("long_qty") or 0.0), trades=replay_trades)  # 一致性校验 | Consistency check
+            report = check_paper_consistency(
+                ledger_long_qty=float((obj.account or {}).get("long_qty") or 0.0),
+                ledger_short_qty=float((obj.account or {}).get("short_qty") or 0.0),  # G13：空头也校验 | Check shorts too
+                trades=replay_trades,
+            )  # 一致性校验 | Consistency check
             if not report.consistent:  # 不一致则告警 | Warn on drift
                 logger.error(f"模拟盘账本一致性告警({obj.symbol} id={obj.id})：{report.message}")  # 记录错误 | Log error
                 # 写回 last_result 让页面可见（commit 后补写，需再提交一次）| Persist to last_result for UI visibility
@@ -1246,6 +1273,15 @@ async def _run_strategy_tick_impl(
         except Exception as exc:  # noqa: BLE001 - 自检异常只告警 | Self-check errors only warn
             logger.warning(f"模拟盘一致性自检失败(id={obj.id})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
     return result  # 返回本次 tick 结果 | Return the tick result
+
+
+def _advance_signal_seq(signal_seq: int, current_seq: int, *, success: bool) -> int:
+    """仅在信号 tick 成功后推进序号；失败时保留旧值，下一轮重试同一根信号 bar（G4）。
+
+    若失败也推进，则 `full_tick = current_seq != signal_seq` 恒为 False，
+    该根信号永久丢失（最长数小时不再重算），可重试错误分类也救不了。
+    """
+    return current_seq if success else signal_seq  # 成功才推进 | Advance only on success
 
 
 class RuntimeManager:
@@ -1455,7 +1491,6 @@ class RuntimeManager:
                             break  # 跳出循环 | Break out
                         current_seq = market_stream.bar_seq(symbol, interval)  # 当前信号序号 | Current signal counter
                         full_tick = drive_interval == interval or current_seq != signal_seq  # 是否到了信号周期收盘 | Whether the signal bar closed
-                        signal_seq = current_seq  # 更新基线 | Update the baseline
                         bars = market_stream.bars(symbol, interval) if full_tick else market_stream.bars(symbol, drive_interval)  # 取对应窗口 | Pick the matching window
                         # 带口径解析：拿不到新 bar 开盘价时返回 mid_fallback 与半价差，
                         # 由 run_tick 落到结果里并修正买卖价，避免"近似价"被当成"精确开盘价"。
@@ -1474,6 +1509,9 @@ class RuntimeManager:
                             fill_basis=basis,  # 成交价口径 | Fill-price basis
                             spread_ratio=spread,  # 半价差比例 | Half-spread ratio
                         )
+                        # 仅在信号 tick 成功后推进序号（G4）：失败时保留旧值，下一轮重试同一根信号
+                        if full_tick:  # 仅信号周期推进 | Only signal ticks advance
+                            signal_seq = _advance_signal_seq(signal_seq, current_seq, success=True)  # 成功推进 | Advance on success
                 except asyncio.CancelledError:  # 任务被取消时退出 | Exit on task cancellation
                     break  # 跳出轮询循环 | Break out of the loop
                 except Exception as exc:  # noqa: BLE001 - 单实例异常不阻塞调度器 | Single instance error must not block the scheduler

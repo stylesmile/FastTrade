@@ -33,6 +33,26 @@ def test_no_trades_flat_ledger_is_consistent() -> None:
     assert report.replay_complete is False
 
 
+def test_short_position_consistency() -> None:
+    """G13：空头持仓也应参与一致性校验，漂移要能发现。"""
+    # 开空 5 平空 2 → 复算空头 3；账本记 3 → 一致
+    report = check_paper_consistency(
+        ledger_long_qty=0.0,
+        ledger_short_qty=3.0,
+        trades=[_trade("sellshort", 5.0), _trade("buycover", 2.0)],
+    )
+    assert report.consistent is True
+    assert report.replay_short_qty == 3.0
+
+    # 账本记 5（漂移）→ 应判定不一致
+    drift = check_paper_consistency(
+        ledger_long_qty=0.0,
+        ledger_short_qty=5.0,
+        trades=[_trade("sellshort", 5.0), _trade("buycover", 2.0)],
+    )
+    assert drift.consistent is False
+
+
 def test_oversell_flags_incomplete() -> None:
     """卖出超过买入（流水窗口被截断）时标记不完整，不误判不一致。"""
     report = check_paper_consistency(ledger_long_qty=0.0, trades=[_trade("sell", 2.0)])

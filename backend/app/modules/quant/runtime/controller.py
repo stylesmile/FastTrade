@@ -60,6 +60,16 @@ REAL_TRADING_PERMISSION = "module_quant:live:real"
 # live operations still require module_quant:live:*. Paper ops stay backward compatible.
 PAPER_PERM_PREFIX = "module_quant:paper:"
 LIVE_PERM_PREFIX = "module_quant:live:"
+PAPER_PERM_PREFIX = "module_quant:paper:"
+
+
+def _perms(action: str) -> list[str]:
+    """外层权限：同时接受 paper/live 授权（G9），handler 内再按实例 mode 精细校验。
+
+    AuthPermission 的 list 是 OR 语义——任一命中即放行。若外层只要求 live:*，
+    仅持有 paper:* 的用户连 paper 实例都创建不了（handler 内的兼容逻辑永远走不到）。
+    """
+    return [f"{LIVE_PERM_PREFIX}{action}", f"{PAPER_PERM_PREFIX}{action}"]
 
 
 def permitted_for_mode(mode: str, action: str, permissions: set[str]) -> bool:
@@ -153,7 +163,7 @@ async def _require_real_trading_permission(strategy_id: int, *, auth: AuthSchema
 )
 async def create_live_strategy_controller(
     data: QuantLiveStrategyCreateSchema,  # 请求体：创建参数 | Request body: creation params
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:create"]))],  # 注入认证用户，校验创建权限 | Inject auth user, check create permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("create")))],  # 注入认证用户，校验创建权限 | Inject auth user, check create permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """创建模拟盘或实盘策略实例。
@@ -192,7 +202,7 @@ async def create_live_strategy_controller(
     response_model=ResponseSchema[list[QuantLiveStrategyOutSchema]],  # 响应模型（列表）| Response model (list)
 )
 async def list_live_strategies_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:query"]))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("query")))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
     mode: Annotated[str | None, Query(description="按模式过滤：paper/live")] = None,  # 可选模式过滤查询参数 | Optional mode filter query param
     limit: Annotated[int, Query(ge=1, le=500)] = 100,  # 数量上限（1~500，默认 100）| Row limit (1-500, default 100)
@@ -229,7 +239,7 @@ async def list_live_strategies_controller(
 )
 async def get_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:query"]))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("query")))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
 ):
     """查询单个实时策略实例（不含密钥明文）。
@@ -259,7 +269,7 @@ async def get_live_strategy_controller(
 async def update_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
     data: QuantLiveStrategyUpdateSchema,  # 请求体：更新参数 | Request body: update params
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:update"]))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("update")))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """更新实例的安全字段（费率、滑点、dry_run、密钥等）。
@@ -290,7 +300,7 @@ async def update_live_strategy_controller(
 )
 async def start_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:start"]))],  # 注入认证用户，校验启动权限 | Inject auth user, check start permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("start")))],  # 注入认证用户，校验启动权限 | Inject auth user, check start permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
 ):
     """启动实例轮询任务。
@@ -325,7 +335,7 @@ async def start_live_strategy_controller(
 )
 async def stop_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:start"]))],  # 注入认证用户，校验启停权限 | Inject auth user, check start/stop permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("start")))],  # 注入认证用户，校验启停权限 | Inject auth user, check start/stop permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
 ):
     """停止实例轮询任务。
@@ -355,7 +365,7 @@ async def stop_live_strategy_controller(
 )
 async def tick_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:run"]))],  # 注入认证用户，校验运行权限 | Inject auth user, check run permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("run")))],  # 注入认证用户，校验运行权限 | Inject auth user, check run permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """立即拉取最新行情运行一次策略（无需等待轮询）。
@@ -388,7 +398,7 @@ async def tick_live_strategy_controller(
 )
 async def list_trade_records_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:query"]))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("query")))],  # 注入认证用户，校验查询权限 | Inject auth user, check query permission
     db: Annotated[AsyncSession, Depends(db_getter)],  # 注入数据库会话 | Inject DB session
     limit: Annotated[int, Query(ge=1, le=500)] = 200,  # 数量上限（1~500，默认 200）| Row limit (1-500, default 200)
     offset: Annotated[int, Query(ge=0)] = 0,  # 分页偏移（审计 U8）| Pagination offset
@@ -420,7 +430,7 @@ async def list_trade_records_controller(
 )
 async def flatten_positions_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:update"]))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("update")))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """一键平掉实例的全部持仓（审计 F4）。
@@ -450,7 +460,7 @@ async def flatten_positions_controller(
 )
 async def reset_risk_state_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:update"]))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("update")))],  # 注入认证用户，校验更新权限 | Inject auth user, check update permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """解除实例的回撤熔断/强平状态（审计 M7）。
@@ -479,7 +489,7 @@ async def reset_risk_state_controller(
 )
 async def delete_live_strategy_controller(
     strategy_id: int,  # 路径参数：实例 ID | Path param: strategy id
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:live:delete"]))],  # 注入认证用户，校验删除权限 | Inject auth user, check delete permission
+    auth: Annotated[AuthSchema, Security(AuthPermission(_perms("delete")))],  # 注入认证用户，校验删除权限 | Inject auth user, check delete permission
     db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 注入自动提交会话 | Inject autocommit DB session
 ):
     """删除实时策略实例（先停止任务）。

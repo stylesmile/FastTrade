@@ -336,6 +336,32 @@ def _download_target_path(symbol: str, interval: str, market: str) -> Path:
     return base / f"{symbol}_{interval}.csv"  # 拼接文件名：交易对_周期.csv | Build filename: pair_interval.csv
 
 
+def _import_target_path(params: Any) -> Path:
+    """计算 CSV 导入的目标路径，做路径穿越防护 + 现货/合约隔离。
+
+    安全（G/#1）：source/symbol/interval 都是用户可控输入，直接拼路径会导致
+    `source='../../etc'` 写到允许目录外。这里把三段都清洗成只含安全字符的
+    片段，并用 `(resolved).is_relative_to(QUANT_DATA_DIR)` 兜底校验。
+    数据隔离（G/#2）：按 market 分到 binance/ 与 binance/futures/，避免同
+    symbol+interval 的现货与合约数据合并进同一文件。
+    """
+    def _safe(value: str) -> str:
+        """只保留字母数字与 _.-，去掉路径分隔符等危险字符。"""
+        cleaned = "".join(ch for ch in str(value or "") if ch.isalnum() or ch in "_.-")  # 白名单字符 | Allow-list chars
+        return cleaned or "na"  # 空值兜底 | Fallback
+
+    source = _safe(params.source)  # 来源标识 | Source tag
+    symbol = _safe(params.symbol)  # 交易对 | Symbol
+    interval = _safe(params.interval)  # 周期 | Interval
+    market = "futures" if getattr(params, "market", "spot") == "futures" else "spot"  # 市场 | Market
+    base = QUANT_BINANCE_DIR if market == "spot" else QUANT_BINANCE_DIR / "futures"  # 按市场分目录 | Separate by market
+    target = base / f"{source}_{symbol}_{interval}.csv"  # 目标文件 | Target file
+    resolved = target.resolve()  # 解析 .. 与符号链接 | Resolve
+    if not resolved.is_relative_to(QUANT_DATA_DIR.resolve()):  # 必须在允许目录内 | Must stay inside data dir
+        raise CustomException(msg="导入目标路径非法（超出数据目录）")  # 拒绝 | Reject
+    return resolved  # 返回安全路径 | Return safe path
+
+
 def _resolve_import_path(file_path: str) -> Path:
     """解析并校验待导入 CSV 路径，必须位于允许目录内 | Resolve and validate the import CSV path; it must be within allowed directories.
 
@@ -383,7 +409,7 @@ async def import_local_csv(  # 导入本地 CSV 并登记数据集 | Import a lo
     if not rows:  # CSV 无有效数据 | No valid data in CSV
         raise CustomException(msg="CSV 文件为空")  # 抛异常 | Raise an exception
 
-    target_path = QUANT_DATA_DIR / f"{params.source}_{params.symbol}_{params.interval}.csv"  # 计算目标路径 | Compute the target path
+    target_path = _import_target_path(params)  # 计算目标路径（安全校验 + 市场隔离）| Compute safe target path
     merged = merge_rows(_read_csv_rows(target_path), rows)  # 与目标已有数据合并去重 | Merge with existing target data and dedupe
     _write_csv_rows(target_path, merged)  # 写回目标 CSV | Write back to the target CSV
 

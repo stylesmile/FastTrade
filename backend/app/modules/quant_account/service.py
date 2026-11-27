@@ -205,7 +205,11 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
     matched = [row for row in usable if row.env == env]  # 优先匹配 env 列 | Prefer the explicit env column
     if not matched:  # 老数据没有 env 列值时退化到 extra_config 约定 | Legacy rows typed via extra_config
         matched = [row for row in usable if (row.extra_config or {}).get("env") == env]  # 旧约定匹配 | Legacy convention match
-    return (matched or usable)[0]  # 返回首选 | Return the first choice
+    if not matched:  # G12：无匹配时绝不回退到任意密钥——实盘密钥发往 demo（或反之）会跨环境暴露
+        raise CustomException(
+            msg=f"未找到 env={env} 的交易所密钥，请为该环境单独配置密钥（不要混用实盘/模拟盘密钥）"
+        )  # 明确报错 | Fail closed
+    return matched[0]  # 返回首选 | Return the first choice
 
 
 async def fetch_exchange_positions(db: AsyncSession, market: str, env: str, key_id: int | None = None) -> dict:

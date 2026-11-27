@@ -487,7 +487,16 @@ class MarketStream:  # 币安行情推送客户端 | Binance market-data stream 
                 self._refs[key] = count - 1  # 引用 -1 | Decrement
                 last = False  # 无需退订 | No real unsubscribe
         if last and self.is_connected():  # 真正退订且已连接 | Real unsubscribe on a live socket
-            await self._send({"method": "UNSUBSCRIBE", "params": [self._stream_name(key), f"{key[0].lower()}@bookTicker", f"{key[0].lower()}@depth5"]})  # 发送退订（含多档）| Send UNSUBSCRIBE incl. depth5
+            # bookTicker/depth5 是按 symbol 共享的流（G3）：只要该 symbol 还有其它周期
+            # 在 _refs 中，就只能退订本周期的 kline，不能取消共享盘口，否则其它周期
+            # 实例会失去盘口（stale/拒开仓/无约束成交）。
+            symbol = key[0]  # 交易对 | Symbol
+            other_intervals = [k for k in self._refs if k[0] == symbol]  # 该 symbol 的其它 key | Other keys for this symbol
+            # K 线按 (symbol, interval) 退订；盘口仅在该 symbol 所有周期都退订后才取消
+            params = [self._stream_name(key)]  # 本周期 K 线 | This interval's kline
+            if not other_intervals:  # 该 symbol 已无任何订阅 | No more subscriptions for this symbol
+                params += [f"{symbol.lower()}@bookTicker", f"{symbol.lower()}@depth5"]  # 取消共享盘口 | Unsubscribe shared book
+            await self._send({"method": "UNSUBSCRIBE", "params": params})  # 发送退订 | Send UNSUBSCRIBE
 
     async def _send(self, message: dict[str, Any]) -> None:  # 发送控制帧 | Send a control frame
         """向 WebSocket 发送一帧 JSON（失败只记日志）| Send one JSON frame (log-only on failure).
