@@ -86,6 +86,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { createAccountApi, type ExchangeAccountSnapshot, type ExchangeKey } from "@api/module_quant/account.ts";
+import { filterKeysForEnv } from "./positionKeyFilter.ts";
 
 const props = defineProps<{
   /** 环境：paper-模拟盘（demo-api.binance.com），live-实盘（api.binance.com） */
@@ -135,7 +136,9 @@ const fetchSnapshot = async () => {
 const fetchKeys = async () => {
   try {
     const { data } = await api.keys();
-    keyOptions.value = (data?.data ?? []).filter((item) => item.has_api_key && item.has_api_secret);
+    // 只列与当前环境一致、已填全、启用的密钥；paper 页不列 live 密钥，
+    // 避免用户选错 env 被后端拒绝后误以为「加了 key 不生效」。
+    keyOptions.value = filterKeysForEnv(data?.data, props.env);
   } catch {
     keyOptions.value = [];
   }
