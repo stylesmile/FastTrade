@@ -188,6 +188,16 @@ WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant me
     ],  # 子页面列表结束 | End of the child page list
 )  # web3-量化菜单树构造结束 | End of the web3 Quant menu tree
 
+# 实盘持仓页的额外权限按钮（审计 M20）：/exchange-positions?env=live 端点除 position:query
+# 外还要求 module_quant:position:live。此前菜单树没有该权限节点，角色无法通过 UI 授予，
+# 导致非超管用户即使能看见实盘持仓页也会 403（表现为"配了密钥却不生效"）。
+for _node in WEB3_MENU["_children"]:  # 遍历 web3 子页面 | Iterate web3 child pages
+    if _node.get("route_path") == "live-position":  # 命中实盘持仓页 | Match live position page
+        _node["_children"] = [  # 挂按钮权限节点 | Attach button permission
+            _button("查看实盘持仓", "module_quant:position:live", 1, "允许读取真实币安账户余额与持仓"),
+        ]  # 按钮节点结束 | End of button nodes
+        break  # 只需处理一次 | Process once
+
 
 def _market_menu(name, route_name, route_path, icon, order, description, prefix, perm_prefix):
     """构造 A股/期货市场的菜单树（五个页面） | Build a market menu tree for A-share or futures (five pages).
