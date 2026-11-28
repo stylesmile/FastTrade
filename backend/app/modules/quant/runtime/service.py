@@ -1138,11 +1138,16 @@ async def _run_strategy_tick_impl(
     # 实盘先与交易所对账：用真实可用余额覆盖虚拟资金，避免按 10000 虚拟本金下真实单
     # Reconcile first in live mode: overwrite virtual cash with the real balance before sizing.
     entries_blocked = False  # 是否禁止本轮开仓（对账失败时置 True）| Whether entries are blocked this tick
+    # 实例短标签（G5）：共享账户时用实例 ID 区分订单归属，对账据此过滤本实例流水
+    client_id_tag = f"i{obj.id}"  # 实例标签（如 i7）| Instance tag
     if isinstance(executor, LiveExecutor) and not executor.dry_run:  # 仅真实下单的实盘实例需要对账 | Only real live instances need reconciliation
         last_price = float((obj.last_result or {}).get("price") or 0.0)  # 上次 tick 价格，用于持仓成本兜底 | Last tick price for cost fallback
         # 对账节流 30 秒：1 分钟周期下每根都做一次，同时避免 1m 风控检查触发额外 4 次 REST
         # Throttle to 30s: reconcile once per bar at 1m, avoiding four extra REST calls per 1m risk check.
-        summary = executor.sync_from_exchange(obj.symbol, price=last_price, min_interval=30.0)  # 余额/成交/挂单全量对账 | Full reconciliation
+        summary = executor.sync_from_exchange(
+            obj.symbol, price=last_price, min_interval=30.0,
+            client_id_tag=client_id_tag,  # G5：按实例标签过滤成交流水 | Filter fills by instance
+        )  # 余额/成交/挂单全量对账 | Full reconciliation
         _LAST_SYNC[obj.id] = float(getattr(executor, "_last_sync", 0.0) or 0.0)  # 回写对账时刻，跨 tick 节流（审计 M14）| Persist the sync instant
         if summary.get("changed"):  # 有变化时记录，便于审计 | Log when something changed
             logger.info(f"实盘对账修正({obj.symbol})：{summary}")  # 记录修正明细 | Log the adjustments
@@ -1259,6 +1264,7 @@ async def _run_strategy_tick_impl(
             funding_rate=funding_rate,  # 资金费率（审计 B2）| Funding rate
             lot_step=lot_step,  # LOT_SIZE 数量步长（P1）| Lot step
             lot_min_qty=lot_min_qty,  # LOT_SIZE 最小数量（P1）| Lot minimum
+            client_id_tag=client_id_tag,  # G5：实例标签写入订单号 | Instance tag in order id
         )
     except Exception as exc:  # noqa: BLE001 - 任何失败落库，供页面排查 | Persist any failure for UI troubleshooting
         # 区分可重试错误与致命错误：网络抖动/限流/交易所维护属可重试，

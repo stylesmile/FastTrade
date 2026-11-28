@@ -34,7 +34,7 @@ from .api import StrategyAPI  # 导入统一策略交易接口 | Import unified 
 from .base import AccountLedger, Fill, OrderRequest, RunMode  # 导入账本/成交/订单请求/运行模式 | Import ledger, fill, order request, run mode
 from .consistency import check_ledger_consistency  # 导入账本一致性自检（审计 M2/P4）| Import the ledger consistency check
 from .exchange import fetch_klines_async, order_fill_summary, sum_trade_commission  # 导入行情与订单结果解析 | Import market data and order-result parsing
-from .reconcile import reconcile_summary, replay_trades, stale_open_orders  # 导入对账纯函数 | Import reconciliation helpers
+from .reconcile import filter_trades_by_prefix, reconcile_summary, replay_trades, stale_open_orders  # 导入对账纯函数 | Import reconciliation helpers
 
 # 本系统下单的 clientOrderId 前缀（审计 M4）：对账只撤销带此前缀的挂单，
 # 避免误撤用户在同一账户手动挂的保护性订单。
@@ -245,6 +245,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
     funding_rate: float = 0.0,  # 本次资金费率（审计 B2），0 表示不结算；正多头付、负空头付 | Funding rate for this tick
     lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整 | Lot-size step; 0 disables
     lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
+    client_id_tag: str = "",  # 实例短标签（G5）：写入 clientOrderId 供对账按实例过滤 | Instance tag for reconciliation
 ) -> TickResult:  # 返回本次 tick 的结果 | Return this tick's result
     """执行一次策略 tick | Execute one strategy tick.
 
@@ -494,6 +495,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
         bar_ts=signal_window[-1].date,  # 信号 bar 时间戳，用于幂等订单号 | Signal bar timestamp for idempotent ids
     )
     api.symbol = resolved_symbol  # 将规范化交易对写入接口 | Write normalized symbol to API
+    api.client_id_tag = client_id_tag  # G5：实例标签写入接口，供 clientOrderId 区分归属 | Instance tag for order id
     api.set_live_price(price)  # 注入成交价供下单与净值使用 | Inject the fill price for ordering and equity
     # 对账失败等 fail-closed 场景：只禁止"开仓/加仓"，平仓与止损必须继续放行，
     # 否则敞口会在无法确认账户状态时继续暴露。
@@ -970,6 +972,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         trade_limit: int = 1000,  # 复算用的成交明细条数 | Fills pulled for the replay
         min_interval: float = 0.0,  # 两次对账的最小间隔秒数（节流）| Minimum seconds between reconciliations
         force: bool = False,  # 忽略节流强制执行 | Ignore the throttle
+        client_id_tag: str = "",  # 实例标签（G5）：按 clientOrderId 前缀过滤本实例流水 | Instance tag for trade filtering
     ) -> dict[str, Any]:  # 返回结构化对账摘要 | Return a structured reconciliation summary
         """用交易所真实余额、成交明细与挂单校正本地账本 | Correct the ledger from real balances, fills and open orders.
 
@@ -1028,9 +1031,14 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         replay: dict[str, Any] = {}  # 复算结果 | Replay outcome
         truncated = False  # 成交明细是否被条数上限截断 | Whether the trade list hit the row cap
         try:  # 权限不足或接口异常时退化为只校正余额 | Degrade to balance-only when permissions fail
-            trades = self._client.my_trades(resolved, limit=max(1, int(trade_limit)))  # 拉取成交明细 | Pull the fills
-            truncated = len(trades) >= max(1, int(trade_limit))  # 达到上限说明更早的成交未被返回 | Hitting the cap means older fills are missing
-            replay = replay_trades(trades, quote_asset)  # 复算持仓/手续费/盈亏 | Replay position/fees/PnL
+            # 共享账户实例隔离（G5）：有实例标签时按 clientOrderId 前缀只取本实例成交，
+            # 避免把别的实例的手续费/盈亏/成本算到本实例账上；无标签时不过滤（单实例兼容）
+            tag_prefix = f"ft-{client_id_tag}-" if client_id_tag else ""  # 实例前缀 | Instance prefix
+            fetch_limit = max(1, int(trade_limit))  # 拉取上限 | Fetch limit
+            trades = self._client.my_trades(resolved, limit=fetch_limit)  # 拉取成交明细 | Pull the fills
+            own_trades = filter_trades_by_prefix(trades, tag_prefix)  # 按实例过滤 | Filter by instance
+            truncated = len(trades) >= fetch_limit  # 达到上限说明更早的成交未被返回 | Hitting the cap means older fills are missing
+            replay = replay_trades(own_trades, quote_asset)  # 仅用本实例成交复算 | Replay only own fills
         except CustomException as exc:  # 网络或权限异常 | Network or permission error
             logger.warning(f"成交明细复算失败({resolved})：{exc}")  # 记录告警 | Log a warning
         # 只有"窗口完整 + 手续费全部以计价币计 + 未被条数截断"时才用复算值校正，

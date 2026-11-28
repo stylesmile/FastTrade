@@ -96,6 +96,8 @@ class StrategyAPI:
         self.entries_blocked = False  # 是否禁止开仓 | Whether entries are blocked
         self.bar_ts = bar_ts or timestamp  # 保存当前信号 bar 时间戳 | Store the signal bar timestamp
         self._seq = 0  # 下单序号，用于生成唯一 client_order_id | Order sequence for unique client order ids
+        # 实例短标签（G5）：共享账户时由 runner 注入，写入 clientOrderId 供对账按实例过滤
+        self.client_id_tag = ""  # 实例标签 | Instance tag
         self._pending_qty: dict[str, float] = {"buy": 0.0, "sellshort": 0.0}  # 未成交挂单数量（门控用）| Unfilled quantities per entry side
         # 已受理但尚未成交的平仓数量：反手（先平后开）时用来提前释放同向持仓，
         # 否则同一 tick 内 sell 只是入队、持仓还没变，紧接着的 buy 会被门控误拒。
@@ -453,7 +455,9 @@ class StrategyAPI:
         # 长 symbol（1000SHIBUSDT）+ 毫秒时间戳下同一 bar 多笔订单共用同一 ID。
         symbol = str(getattr(self, "symbol", "") or "sym")  # 交易对 | Symbol
         suffix = f"-{side}-{self._seq}"  # 尾部方向+序号（不可截断）| Side+seq suffix (must keep)
-        prefix = "ft-"  # 系统前缀（不可截断）| System prefix (must keep)
+        # 共享账户实例隔离（G5）：有实例标签时前缀用 ft-{tag}-，对账据此过滤本实例流水
+        tag = str(getattr(self, "client_id_tag", "") or "")  # 实例标签 | Instance tag
+        prefix = f"ft-{tag}-" if tag else "ft-"  # 系统前缀+实例标签 | System prefix with instance tag
         budget = 36 - len(prefix) - len(suffix)  # 中间可用长度 | Middle budget
         if budget <= 0:  # 极端情况下连前缀+后缀都超限 | Extreme overflow
             return f"{prefix}{self._seq}"[:36]  # 退化为前缀+序号 | Degrade to prefix+seq

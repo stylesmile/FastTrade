@@ -42,6 +42,21 @@ def _to_float(value: Any, default: float = 0.0) -> float:  # 安全转 float | S
         return default  # 返回默认值 | Return the default
 
 
+def filter_trades_by_prefix(trades: list[dict] | None, prefix: str) -> list[dict]:
+    """按 clientOrderId 前缀过滤成交流水（G5 共享账户实例隔离）。
+
+    多实例共用交易所账户时，my_trades 返回全账户流水；用实例专属的
+    clientOrderId 前缀只保留本实例的成交，避免把别的实例的手续费/盈亏/成本
+    算到本实例。prefix 为空时不过滤（单实例兼容）。
+    """
+    if not prefix:  # 无前缀（单实例）| No prefix (single instance)
+        return list(trades or [])  # 全部返回 | Return all
+    return [  # 列表推导 | List comprehension
+        t for t in (trades or [])  # 遍历流水 | Iterate trades
+        if isinstance(t, dict) and str(t.get("clientOrderId") or "").startswith(prefix)  # 前缀匹配 | Prefix match
+    ]  # 返回过滤结果 | Return filtered
+
+
 def replay_trades(  # 成交明细复算持仓与盈亏 | Replay trades into position and PnL
     trades: list[dict[str, Any]] | None,  # myTrades 返回的成交列表 | Trade list from myTrades
     quote_asset: str = "",  # 计价资产（识别手续费币种）| Quote asset (fee currency)
