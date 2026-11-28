@@ -213,6 +213,8 @@
       "dashboard": "Dashboard",
       "system": "System",
       "monitor": "Monitor",
+      "dev": "Development",
+      "accountKeys": "Quant Account Keys",
       "api": "API",
       "generator": "Generator",
       "ai": "AI",

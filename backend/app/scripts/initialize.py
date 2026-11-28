@@ -54,11 +54,13 @@ class InitializeData:
         async with async_db_session() as session, session.begin():
             await self.__init_data(session)
 
-        # 存量库升级：种子数据「表已有数据则跳过」不会补入新增菜单，
-        # 每次启动幂等同步量化/账户管理菜单树，缺失即创建、存在即更新，重启即可见。
-        from app.modules.quant.menu_init import ensure_quant_menus
+        # 存量库升级：种子数据「表已有数据则跳过」不会更新菜单结构，
+        # 每次启动先幂等重组「开发管理」菜单树（监控管理改名 + 四目录页面平铺 + 账户目录改名），
+        # 再补入量化/账户菜单树，缺失即创建、存在即更新，重启即可见。
+        from app.modules.quant.menu_init import ensure_quant_menus, migrate_dev_menus
 
         async with async_db_session() as session, session.begin():
+            await migrate_dev_menus(session)
             await ensure_quant_menus(session)
 
         # 内置本地存储源的根目录（种子节点 host 指向 static/upload），保证开箱可浏览

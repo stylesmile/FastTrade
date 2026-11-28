@@ -36,6 +36,8 @@ const MENU_TITLE_KEYS: Record<string, string> = {
   仪表盘: "common.menuTitle.dashboard",
   系统管理: "common.menuTitle.system",
   监控管理: "common.menuTitle.monitor",
+  开发管理: "common.menuTitle.dev",
+  量化账户密钥管理: "common.menuTitle.accountKeys",
   接口管理: "common.menuTitle.api",
   代码生成: "common.menuTitle.generator",
   AI管理: "common.menuTitle.ai",

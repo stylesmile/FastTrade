@@ -213,6 +213,8 @@
       "dashboard": "仪表盘",
       "system": "系统管理",
       "monitor": "监控管理",
+      "dev": "开发管理",
+      "accountKeys": "量化账户密钥管理",
       "api": "接口管理",
       "generator": "代码生成",
       "ai": "AI管理",

@@ -394,3 +394,128 @@ async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
         await db.flush()  # 刷新会话使本轮菜单变更生效 | Flush the session to apply this round of menu changes
 
     return {"created": created, "skipped": skipped}  # 返回新建与跳过计数 | Return the created and skipped counts
+
+
+# ---------------------------------------------------------------------------
+# 开发管理菜单重组：存量库幂等升级
+# ---------------------------------------------------------------------------
+# 目录迁移映射：旧顶层目录 → 平铺到开发管理（/dev）时的路径前缀。
+# 页面的新路径规则：/dev/<旧目录前缀>/<原相对路径>，保证 cronjob/node 与 storage/node 不冲突。
+_DEV_SOURCE_PATHS: dict[str, str] = {
+    "/monitor": "",  # 监控管理自身升级为 /dev，原页面（online/server/cache）路径不变
+    "/swagger": "swagger",
+    "/generator": "generator",
+    "/task": "task",
+    "/ops": "ops",
+}
+
+
+async def migrate_dev_menus(db: AsyncSession) -> dict[str, int]:
+    """存量库菜单重组：监控管理→开发管理，平铺四目录页面，账户管理改名。
+
+    用途 / Purpose:
+        种子数据「表已有数据则跳过」不会更新存量库的菜单结构。本函数按路径定位旧节点，
+        幂等完成目录改名、页面 reparent + 路径重写、账户目录改名，可重复执行。
+
+    参数 / Parameters:
+        db (AsyncSession): 异步数据库会话 | Async database session.
+
+    返回 / Returns:
+        dict[str, int]: updated / skipped 计数 | Counts of updated and skipped nodes.
+
+    流程 / Flow:
+        1. /monitor 目录改名为「开发管理」并把 route_path 改为 /dev；
+        2. 递归取出 /swagger /generator /task /ops 下的页面（type 2/4），
+           把 parent_id 指向开发管理，route_path 改为 /dev/<前缀>/<原路径>；
+           中间目录及其按钮随页面一同 reparent，避免残留孤儿节点；
+        3. /account 目录及其子页改名为「量化账户密钥管理…」。
+    """
+    updated = 0  # 更新计数 | Updated counter
+    skipped = 0  # 跳过计数 | Skipped counter
+
+    async def _top(path: str) -> MenuModel | None:
+        """按顶层路径查未删除目录 | Find a non-deleted top-level directory by path."""
+        return (
+            await db.execute(
+                select(MenuModel).where(
+                    MenuModel.route_path == path,
+                    MenuModel.is_deleted.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+
+    async def _children(parent_id: int) -> list[MenuModel]:
+        """查某节点的未删除直接子节点 | List non-deleted direct children of a node."""
+        return list(
+            (
+                await db.execute(
+                    select(MenuModel).where(
+                        MenuModel.parent_id == parent_id,
+                        MenuModel.is_deleted.is_(False),
+                    )
+                )
+            ).scalars().all()
+        )
+
+    # 1) 开发管理目录：旧的 /monitor 或已升级的 /dev
+    dev = await _top("/dev") or await _top("/monitor")
+    if dev is None:  # 全新库由种子提供，无需迁移 | Fresh DB already has the seed
+        return {"updated": updated, "skipped": skipped}
+    if dev.route_path != "/dev":  # 仅改名与路径，不动父级关系 | Rename directory and path
+        dev.route_path = "/dev"
+        dev.name = "开发管理"
+        dev.title = "开发管理"
+        dev.route_name = "Dev"
+        dev.redirect = "/dev/online"
+        updated += 1
+    else:  # 已是新结构 | Already migrated
+        skipped += 1
+
+    # 2) 迁移其余四个顶层目录的页面到开发管理
+    for old_path, prefix in _DEV_SOURCE_PATHS.items():
+        if old_path == "/monitor":  # 监控页面本就在 dev 下，路径无需变化 | Monitor pages already under dev
+            continue
+        source = await _top(old_path)
+        if source is None:  # 已迁移或不存在 | Already migrated or absent
+            skipped += 1
+            continue
+
+        async def _move(node: MenuModel, path_prefix: str) -> None:
+            """递归把页面挂到 dev 下并重写路径；目录节点仅改路径不挂 dev。"""
+            nonlocal updated
+            raw = str(node.route_path or "").lstrip("/")
+            current = "/".join(part for part in (path_prefix, raw) if part)
+            child_prefix = current
+            if node.type in (2, 4):  # 页面/链接：挂到开发管理 | Page/link: reparent to dev
+                node.parent_id = dev.id  # type: ignore[union-attr]
+                node.route_path = current
+                if node.redirect and str(node.redirect).startswith("/"):
+                    node.redirect = "/dev/" + str(node.redirect).lstrip("/")
+                updated += 1
+            else:  # 中间目录：软删除（页面已 reparent，避免空目录残留）| Soft-delete intermediate directory
+                node.is_deleted = True
+            for child in await _children(node.id):
+                await _move(child, child_prefix)
+
+        await _move(source, prefix)
+        source.is_deleted = True  # 旧顶层目录软删除 | Soft-delete the old top-level directory
+
+    # 3) 账户目录改名
+    account = await _top("/account")
+    if account is not None:  # 存在则改名 | Rename when present
+        if account.name != "量化账户密钥管理":  # 幂等：已是新名则跳过 | Idempotent skip
+            account.name = "量化账户密钥管理"
+            account.title = "量化账户密钥管理"
+            account.description = "量化账户密钥管理，按市场区分五类密钥"
+            updated += 1
+            for child in await _children(account.id):
+                old = str(child.name or "")
+                if old.startswith("账户管理-"):  # 同步子页标题前缀 | Sync child title prefix
+                    child.name = old.replace("账户管理-", "量化账户密钥管理-", 1)
+                    child.title = child.name
+                    updated += 1
+        else:
+            skipped += 1
+
+    await db.flush()  # 刷新会话使变更生效 | Flush changes into the session
+    return {"updated": updated, "skipped": skipped}
