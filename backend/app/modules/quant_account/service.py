@@ -172,12 +172,16 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
 
     规则 | Rules:
         1. 显式给 key_id 时直接用那把（不存在则报错）| An explicit key_id wins, missing raises.
-        2. 优先选 env 类型与请求一致且启用的 binance 密钥 | Otherwise the enabled binance key whose
+        2. 自动挑选范围：binance 柜台下 web3 与 binance 兄弟市场密钥互通（同一交易所），
+           本市场密钥优先；其它柜台只看本市场 | For the binance broker, web3 and binance
+           sibling markets share credentials (same venue), own market wins; other brokers stay isolated.
+        3. 优先选 env 类型与请求一致且启用的 binance 密钥 | Then the enabled binance key whose
            env column matches the request.
-        3. 退化匹配旧数据的 ``extra_config.env``（迁移只回填默认值，不猜类型）| Then legacy rows
+        4. 退化匹配旧数据的 ``extra_config.env``（迁移只回填默认值，不猜类型）| Then legacy rows
            carrying ``extra_config.env`` (the migration only defaults the column, it never guesses).
-        4. 再退化为任意启用的 binance 密钥 | Then any enabled binance key.
         5. 都没有则报"尚未配置交易所密钥" | Otherwise raise a clear error.
+    注意 | Note:
+        env 隔离始终生效：paper 请求绝不回退到 live 密钥，反之亦然 | Env isolation is strict.
     """
     if key_id is not None:  # 显式指定 | Explicit pick
         obj = await _get_key(db, market, key_id)  # 取行（不存在抛业务异常）| Fetch, raises when missing
@@ -192,14 +196,33 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
         if key_env != env:  # 环境不一致 | Env mismatch
             raise CustomException(msg=f"密钥 env={key_env} 与请求环境 {env} 不一致，请选用对应环境的密钥")  # 拒绝跨环境使用 | Refuse cross-env use
         return obj  # 返回 | Return
+    # binance 柜台的兄弟市场互通：Web3 与币安两个账户页都是 Binance 账户、指向同一主机，
+    # 用户在这两处配置的密钥应都能被任一页面的持仓快照使用；env 隔离仍严格保留。
+    # 其它柜台（xtp / ctp / stock）互不通用，仍只查本市场。
+    # Binance-broker siblings (web3 / binance) share the same venue; a key added in either
+    # account page must work for both snapshot pages. Env isolation stays strict; non-binance
+    # brokers remain isolated to their own market.
+    candidate_markets = [market]  # 请求市场优先 | Requested market first
+    if EXPECTED_BROKER.get(market) == "binance":  # 仅 binance 柜台互通 | Only binance broker shares keys
+        candidate_markets += [
+            candidate
+            for candidate, broker in EXPECTED_BROKER.items()
+            if broker == "binance" and candidate != market  # 兄弟市场 | Sibling market
+        ]
     rows = (
         await db.execute(
             select(QuantExchangeKeyModel)
-            .where(QuantExchangeKeyModel.market == market, QuantExchangeKeyModel.broker == "binance", QuantExchangeKeyModel.status == 1)
+            .where(
+                QuantExchangeKeyModel.market.in_(candidate_markets),  # 本市场 + 兄弟市场 | Own and sibling markets
+                QuantExchangeKeyModel.broker == "binance",
+                QuantExchangeKeyModel.status == 1,
+            )
             .order_by(QuantExchangeKeyModel.id)
         )
     ).scalars().all()  # 取启用的币安密钥 | Fetch enabled binance credentials
     usable = [row for row in rows if row.api_key and row.api_secret]  # 过滤掉没填全的 | Drop incomplete ones
+    # 同市场密钥优先于兄弟市场，其次按 id | Own-market keys win over siblings, then by id
+    usable.sort(key=lambda row: (row.market != market, row.id))
     if not usable:  # 没有可用密钥 | Nothing usable
         raise CustomException(msg="尚未配置交易所密钥，请先在密钥管理中添加 API Key/Secret")  # 报错 | Raise
     matched = [row for row in usable if row.env == env]  # 优先匹配 env 列 | Prefer the explicit env column
