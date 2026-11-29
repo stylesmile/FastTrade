@@ -264,6 +264,10 @@ async def create_backtest(
             initial_cash=params.initial_cash,
             fee_rate=params.fee_rate,
             slippage=params.slippage,
+            leverage=params.leverage,
+            # 做空口径：显式指定优先；未指定时按市场推断——A股现货禁空，期货允许做空。
+            # 与 live 实例 allow_short 默认值保持一致，避免回测能开空、模拟盘却开不了。
+            allow_short=params.allow_short if params.allow_short is not None else (market_key == "futures"),
         )
     except CustomException:
         # 业务异常（如行情文件不合法）原样透传，不能被下面的宽泛分支二次包装，
@@ -341,7 +345,11 @@ async def create_live(
         initial_cash=params.initial_cash,
         fee_rate=params.fee_rate,
         slippage=params.slippage,
+        leverage=params.leverage,
     )
+    # 杠杆随配置落 broker_config（无新增列/迁移），tick 时据此恢复账本，保证与回测同杠杆
+    broker_config = dict(params.broker_config or {})  # 避免修改入参 | Avoid mutating the input
+    broker_config["leverage"] = params.leverage  # 写入实例杠杆 | Persist effective leverage
     obj = model(
         name=params.name,
         mode=params.mode,
@@ -354,7 +362,7 @@ async def create_live(
         dry_run=params.dry_run,
         allow_short=params.allow_short,
         status=0,
-        broker_config=params.broker_config,
+        broker_config=broker_config,
         account=ledger.snapshot(),
         description=params.description,
         created_id=user_id,
@@ -438,6 +446,7 @@ async def run_tick(
         obj.account,
         fee_rate=obj.fee_rate,
         slippage=obj.slippage,
+        leverage=float((obj.broker_config or {}).get("leverage") or 1.0),  # 使用创建时杠杆，与回测口径一致
     )
     # 实盘 dry_run 时用模拟撮合；真实 SDK 接入后可替换为对应执行器
     executor = PaperExecutor(ledger, fee_rate=obj.fee_rate)

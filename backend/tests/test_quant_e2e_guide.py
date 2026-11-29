@@ -52,6 +52,9 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
     """web3 链路：导入数据 → 回测 → paper 实例 tick → live(dry-run) 实例 tick。"""
     csv_path = QUANT_DATA_DIR / f"e2e_{uuid.uuid4().hex[:8]}.csv"
     _write_csv(csv_path)
+    # 合成交易对，避免测试导入污染真实 BTCUSDT 数据集
+    symbol = f"ZZTEST{uuid.uuid4().hex[:6].upper()}USDT"
+    imported_file = QUANT_DATA_DIR / f"local_{symbol}_1h.csv"
     instance_ids: list[int] = []
     try:
         # 1) 导入（路径须相对项目根，落在允许目录内）
@@ -61,7 +64,7 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
             "/quant/data/import",
             json={
                 "file_path": str(csv_path.relative_to(PROJECT_ROOT)),
-                "symbol": "BTC/USDT",
+                "symbol": symbol,
                 "interval": "1h",
                 "source": "local",
             },
@@ -84,7 +87,7 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
                 "name": _unique("web3-paper"),
                 "mode": "paper",
                 "strategy_name": "SmaCrossStrategy",
-                "symbol": "BTC/USDT",
+                "symbol": "BTC/USDT",  # tick 需真实交易对才能拉到行情；合成 symbol 仅用于导入/回测避免数据污染
                 "interval": "1h",
                 "dry_run": True,
             },
@@ -100,7 +103,7 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
                 "name": _unique("web3-live"),
                 "mode": "live",
                 "strategy_name": "SmaCrossStrategy",
-                "symbol": "BTC/USDT",
+                "symbol": "BTC/USDT",  # 同上：tick 需真实交易对
                 "interval": "1h",
                 "dry_run": True,
             },
@@ -113,6 +116,7 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
             test_client.post(f"/quant/live/stop/{iid}", headers=auth_headers)
             test_client.delete(f"/quant/live/delete/{iid}", headers=auth_headers)
         csv_path.unlink(missing_ok=True)
+        imported_file.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -121,10 +125,13 @@ def test_web3_e2e_chain(test_client, auth_headers) -> None:
 def _market_e2e(test_client, auth_headers, market: str) -> None:
     """A股/期货链路：导入 CSV → 回测 → paper tick → live(dry_run) tick。"""
     prefix = f"/quant-{market}"
-    symbol = "600519.SH" if market == "astock" else "rb2410.SHFE"
+    # 合成代码，避免 mock/测试 CSV 合并进真实数据集文件（测试隔离）
+    suffix = "SH" if market == "astock" else "SHFE"
+    symbol = f"ZZ{uuid.uuid4().hex[:6].upper()}.{suffix}"
     data_dir = QUANT_ASTOCK_DIR if market == "astock" else QUANT_FUTURES_DIR
 
     csv_path = data_dir / f"e2e_{uuid.uuid4().hex[:8]}.csv"
+    imported_file = data_dir / f"{symbol}_1h.csv"
     _write_csv(csv_path)
     created_ids: list[int] = []
     try:
@@ -167,6 +174,7 @@ def _market_e2e(test_client, auth_headers, market: str) -> None:
             ))
     finally:
         csv_path.unlink(missing_ok=True)
+        imported_file.unlink(missing_ok=True)
 
 
 def test_astock_e2e_chain(test_client, auth_headers) -> None:

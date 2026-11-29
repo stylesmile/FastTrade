@@ -74,6 +74,8 @@ class MarketBacktestCreateSchema(BaseModel):
     initial_cash: float = Field(default=10000.0, gt=0, description="初始资金")
     fee_rate: float = Field(default=0.001, ge=0, le=0.1, description="单边手续费率")
     slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例")
+    leverage: float = Field(default=1.0, ge=1, le=125, description="杠杆倍数，1=全额，>1=保证金交易（期货/合约生效）")
+    allow_short: bool | None = Field(default=None, description="是否允许做空；None 时按市场推断（A股 False / 期货 True）")
     description: str | None = Field(default=None, description="备注")
 
 
@@ -110,6 +112,7 @@ class MarketLiveCreateSchema(BaseModel):
     slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例")
     dry_run: bool = Field(default=True, description="实盘是否模拟运行")
     allow_short: bool = Field(default=False, description="是否允许做空")
+    leverage: float = Field(default=1.0, ge=1, le=125, description="杠杆倍数，1=全额，>1=保证金交易（期货生效）；需与回测口径一致")
     broker_config: dict[str, Any] | None = Field(default=None, description="柜台配置（如 prices 初始价）")
     description: str | None = Field(default=None, description="备注")
 
