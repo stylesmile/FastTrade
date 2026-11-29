@@ -1,4 +1,4 @@
-"""A股策略 033：双均线趋势（事件模式，T+1 做多，不做空）。"""
+"""A股策略 001：双均线趋势（事件模式，T+1 做多，不做空）。"""
 
 from quant_api import Strategy
 
@@ -6,7 +6,7 @@ from quant_api import Strategy
 class AShareMaTrendStrategy(Strategy):
     """5/20 日均线金叉开多、死叉平多；A股仅做多、不做空。"""
 
-    name = "A-share-033 均线趋势"
+    name = "A-share-001 均线趋势"
     timeframe = "1d"
     startup_candle_count = 20
     allow_short = False  # A股 T+1，禁止融券做空 | A-share long only

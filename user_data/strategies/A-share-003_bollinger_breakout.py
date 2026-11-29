@@ -1,4 +1,4 @@
-"""A股策略 035：布林带突破（事件模式，T+1 做多，不做空）。"""
+"""A股策略 003：布林带突破（事件模式，T+1 做多，不做空）。"""
 
 from quant_api import Strategy
 
@@ -6,7 +6,7 @@ from quant_api import Strategy
 class AShareBollingerBreakoutStrategy(Strategy):
     """收盘上破布林上轨开多，回落中轨平多；A股仅做多。"""
 
-    name = "A-share-035 布林突破"
+    name = "A-share-003 布林突破"
     timeframe = "1d"
     startup_candle_count = 20
     allow_short = False  # A股禁止做空 | Long only

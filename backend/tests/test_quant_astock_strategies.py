@@ -1,6 +1,6 @@
 """A股策略测试：三只 A-share 编号策略可被发现且能正常回测。
 
-策略：A-share-033 均线趋势、A-share-034 RSI 均值回归、A-share-035 布林突破。
+策略：A-share-001 均线趋势、A-share-002 RSI 均值回归、A-share-003 布林突破。
 三只均为事件模式、A股 T+1 禁空口径（不走 sellshort）。
 """
 
@@ -34,16 +34,16 @@ def _check(name: str) -> None:
     assert isinstance(result["total_return"], float)
 
 
-def test_ashare_033_ma_trend() -> None:
-    """A-share-033 均线趋势策略。"""
-    _check("A-share-033 均线趋势")
+def test_ashare_001_ma_trend() -> None:
+    """A-share-001 均线趋势策略。"""
+    _check("A-share-001 均线趋势")
 
 
-def test_ashare_034_rsi_reversion() -> None:
-    """A-share-034 RSI 均值回归策略。"""
-    _check("A-share-034 RSI均值回归")
+def test_ashare_002_rsi_reversion() -> None:
+    """A-share-002 RSI 均值回归策略。"""
+    _check("A-share-002 RSI均值回归")
 
 
-def test_ashare_035_bollinger_breakout() -> None:
-    """A-share-035 布林突破策略。"""
-    _check("A-share-035 布林突破")
+def test_ashare_003_bollinger_breakout() -> None:
+    """A-share-003 布林突破策略。"""
+    _check("A-share-003 布林突破")

@@ -1,4 +1,4 @@
-"""A股策略 034：RSI 均值回归（事件模式，T+1 做多，不做空）。"""
+"""A股策略 002：RSI 均值回归（事件模式，T+1 做多，不做空）。"""
 
 from quant_api import Strategy
 
@@ -6,7 +6,7 @@ from quant_api import Strategy
 class AShareRsiReversionStrategy(Strategy):
     """RSI 超卖买入、回归中枢平多；A股仅做多。"""
 
-    name = "A-share-034 RSI均值回归"
+    name = "A-share-002 RSI均值回归"
     timeframe = "1d"
     startup_candle_count = 14
     allow_short = False  # A股禁止做空 | Long only
