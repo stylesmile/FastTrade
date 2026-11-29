@@ -11,6 +11,7 @@
 import asyncio  # 导入 asyncio，用于运行异步协程 | Import asyncio for running async coroutines
 import json  # 导入 json，用于序列化输出 | Import json for serializing output
 import os  # 导入 os，用于设置环境变量 | Import os for setting environment variables
+from pathlib import Path  # 导入 Path，用于黄金数据输出路径 | Import Path for gold data output path
 from typing import Annotated  # 导入 Annotated，用于为命令参数附加 Typer 选项元数据 | Import Annotated to attach Typer option metadata to command parameters
 
 import typer  # 导入 Typer，用于构建命令行应用 | Import Typer for building the command-line application
@@ -151,6 +152,40 @@ def download_command(
             return await download_binance_data(params, db=db)  # 在会话中下载数据并返回结果 | Download data in the session and return the result
 
     _print_json(asyncio.run(_run()))  # 同步运行协程并以 JSON 打印结果 | Run the coroutine synchronously and print the result as JSON
+
+
+@quant_cli.command("download-gold", help="下载最近 N 年 COMEX 黄金主连日线（东方财富数据源）")
+def download_gold_command(
+    years: Annotated[int, typer.Option("--years", help="回溯年数，默认 7")] = 7,
+    out: Annotated[str | None, typer.Option("--out", help="输出 CSV 路径，默认 user_data/data/binance/futures/GC00Y_1d.csv")] = None,
+    env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",
+) -> None:
+    """下载 COMEX 黄金主连日线并写成标准 OHLCV CSV。
+
+    用途 / Purpose: 黄金期货数据源（中金所无黄金，币安 PAXG 不足 7 年），
+    用东方财富 COMEX 黄金连续日线生成回测数据。
+
+    参数 / Parameters:
+        years: 回溯年数 | Years to look back.
+        out: 输出 CSV 路径 | Output CSV path.
+        env: 运行环境 | Runtime environment.
+
+    返回 / Returns:
+        None，仅输出 JSON 结果 | None; prints JSON result.
+    """
+    _setup_env(env)
+    from app.config.path_conf import PROJECT_ROOT
+    from app.modules.quant.data.gold_futures_download import CSV_COLUMNS, GOLD_SYMBOL, download_gold_futures
+
+    rows = asyncio.run(download_gold_futures(years=years))
+    target = Path(out) if out else PROJECT_ROOT / "user_data" / "data" / "binance" / "futures" / f"{GOLD_SYMBOL}_1d.csv"
+    target = target if target.is_absolute() else PROJECT_ROOT / target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as fh:
+        fh.write(",".join(CSV_COLUMNS) + "\n")
+        for row in rows:
+            fh.write(",".join(str(row[col]) for col in CSV_COLUMNS) + "\n")
+    _print_json({"status": "ok", "rows": len(rows), "first": rows[0]["date"], "last": rows[-1]["date"], "file": str(target)})
 
 
 @quant_cli.command("download-archive", help="从币安历史归档下载 K 线（等价 --source archive）")  # 注册 download-archive 命令，历史归档下载快捷方式 | Register the download-archive shortcut command
