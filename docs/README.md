@@ -170,6 +170,19 @@ front-web/src/views/
 13. [行情 AI 分析](./quant/13-行情AI分析.md)
 14. [模拟盘与实盘审计与优化建议](./quant/14-模拟盘与实盘审计.md)
 15. [策略 API 成本模型对比与优化](./quant/15-策略API成本模型对比与优化.md)
+16. [CTP / SimNow 期货仿真接入](./quant/16-CTP-SimNow接入.md)
+17. [双向趋势网格策略操作手册](./quant/17-双向趋势网格策略操作手册.md)
+18. [如何寻找与研究优秀策略](./quant/18-如何寻找与研究优秀策略.md)
+
+### 三市场实操教程（下载 → 回测 → 模拟盘 → 实盘 → 策略编写）
+
+按市场拆分的完整闭环教程，每个分册均含数据下载与导入、策略编写、回测、模拟盘、实盘五篇：
+
+- [Web3 / 币安量化教程](./web3/README.md) — 币安现货/合约，完整 CLI、`live:start/stop`、参数寻优、真实下单
+- [A股量化教程](./astock/README.md) — XTP 柜台（占位），本地 CSV 驱动，手动 tick
+- [期货量化教程](./futures/README.md) — CTP / SimNow 仿真，本地 CSV 驱动，手动 tick
+
+> 三市场共用 `user_data/strategies/` 策略目录与 `Strategy` 基类；差异仅在数据源、数据表与柜台。端到端链路测试见 `backend/tests/test_quant_e2e_guide.py`。
 
 ### 管理后台
 

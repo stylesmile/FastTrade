@@ -305,7 +305,8 @@ pnpm type-check
 
 完整索引见 [`docs/README.md`](./docs/README.md)，按主题分三组：
 
-- **量化分册（01–11）**：[数据下载与导入](./docs/quant/01-数据下载与导入.md) · [策略开发](./docs/quant/02-策略开发.md) · [回测操作](./docs/quant/03-回测操作.md) · [命令行](./docs/quant/04-命令行.md) · [API 参考](./docs/quant/05-API参考.md) · [模拟盘与实盘](./docs/quant/06-模拟盘与实盘.md) · [统一策略接口](./docs/quant/07-统一策略接口.md) · [三市场与数据图表](./docs/quant/08-三市场与数据图表.md) · [执行架构与一致性](./docs/quant/09-执行架构与一致性.md) · [币安密钥配置](./docs/quant/10-币安密钥配置.md) · [三市场密钥与持仓管理](./docs/quant/11-三市场密钥与持仓管理.md)
+- **量化分册（01–18）**：[数据下载与导入](./docs/quant/01-数据下载与导入.md) · [策略开发](./docs/quant/02-策略开发.md) · [回测操作](./docs/quant/03-回测操作.md) · [命令行](./docs/quant/04-命令行.md) · [API 参考](./docs/quant/05-API参考.md) · [模拟盘与实盘](./docs/quant/06-模拟盘与实盘.md) · [统一策略接口](./docs/quant/07-统一策略接口.md) · [三市场与数据图表](./docs/quant/08-三市场与数据图表.md) · [执行架构与一致性](./docs/quant/09-执行架构与一致性.md) · [币安密钥配置](./docs/quant/10-币安密钥配置.md) · [三市场密钥与持仓管理](./docs/quant/11-三市场密钥与持仓管理.md) · [CTP/SimNow 接入](./docs/quant/16-CTP-SimNow接入.md)
+- **三市场实操教程（推荐）**：[Web3/币安](./docs/web3/README.md) · [A股](./docs/astock/README.md) · [期货](./docs/futures/README.md) — 每个分册覆盖「下载 → 回测 → 模拟盘 → 实盘 → 策略编写」完整闭环，并附 HTTP API 示例
 - **管理后台**：[`docs/admin/README.md`](./docs/admin/README.md) — 登录、系统管理、日志监控、任务存储、运维开发、权限安全
 - **部署运维**：[`docs/deployment/README.md`](./docs/deployment/README.md) — 安装启动、配置参考、备份迁移、升级回滚、生产加固
 - **对比分析**：[FastTrade vs QuantDinger](./docs/对比分析-QuantDinger.md)
