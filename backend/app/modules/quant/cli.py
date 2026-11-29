@@ -311,6 +311,113 @@ def backtest_command(
     _print_json(asyncio.run(_run()))  # 同步运行协程并以 JSON 打印结果 | Run the coroutine synchronously and print the result as JSON
 
 
+@quant_cli.command("run", help="一步完成：下载数据 → 登记数据集 → 回测并输出结果摘要")  # 注册 run 命令 | Register the run command
+def run_command(
+    symbol: Annotated[str, typer.Option("--symbol", "-s", help="交易对，如 BTC/USDT；XAU/USDT 用 PAXG/USDT 代理")],  # 交易对 | symbol
+    strategy: Annotated[str, typer.Option("--strategy", help="策略显示名或类名")],  # 策略名 | strategy
+    interval: Annotated[str, typer.Option("--interval", "-i", help="周期，如 1h")] = "1h",  # 周期 | interval
+    market: Annotated[str, typer.Option("--market", help="市场：futures-合约，spot-现货")] = "futures",  # 市场 | market
+    source: Annotated[str, typer.Option("--source", help="下载方式：api/mirror/archive")] = "api",  # 下载源 | source
+    days: Annotated[int, typer.Option("--days", help="下载最近 N 天")] = 365,  # 天数 | days
+    start: Annotated[str | None, typer.Option("--start", help="起始日期 YYYY-MM-DD（与 --days 二选一）")] = None,  # 起始 | start
+    end: Annotated[str | None, typer.Option("--end", help="结束日期 YYYY-MM-DD")] = None,  # 结束 | end
+    leverage: Annotated[float, typer.Option("--leverage", help="杠杆倍数，现货强制 1")] = 10.0,  # 杠杆 | leverage
+    cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 10000.0,  # 初始资金 | cash
+    fee: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.001,  # 手续费 | fee
+    slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0005,  # 滑点 | slippage
+    env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 环境 | env
+) -> None:
+    """命令行一步下载并回测：下载 K 线、登记数据集、按策略执行回测并打印摘要。
+
+    用途 / Purpose: 把 download 与 backtest 两个命令串成一次调用，避免手动查数据集 ID。
+
+    参数 / Parameters:
+        symbol: 交易对，如 BTC/USDT | Trading symbol.
+        interval: K 线周期 | Candle interval.
+        strategy: 策略显示名或类名 | Strategy name.
+        market: spot/futures | Market type.
+        source: 下载方式 | Download source.
+        days: 下载最近 N 天 | Download last N days.
+        start/end: 显式起止日期，提供 start 时优先于 days | Explicit date range.
+        leverage: 杠杆倍数 | Leverage.
+        cash/fee/slippage: 回测账户与成本参数 | Backtest account and cost params.
+        env: 运行环境 | Runtime environment.
+
+    返回 / Returns:
+        None，仅输出 JSON 结果 | None; prints JSON result.
+    """
+    _setup_env(env)
+    from app.core.database import async_db_session
+    from app.modules.quant.backtest.service import create_backtest
+    from app.modules.quant.data.service import download_binance_data
+    from app.modules.quant.schema import (
+        QuantBacktestCreateSchema,
+        QuantBacktestOutSchema,
+        QuantDataDownloadSchema,
+    )
+    from app.modules.quant.strategy.loader import load_strategy
+
+    # 提前校验策略名，避免下载完才发现策略不存在
+    try:
+        load_strategy(strategy)
+    except Exception as exc:  # noqa: BLE001 - 统一转为 CLI 可读错误
+        typer.echo(json.dumps({"status": "failed", "error": f"未找到策略 {strategy}：{exc}"}, ensure_ascii=False))
+        raise typer.Exit(code=2) from exc
+
+    params = QuantDataDownloadSchema(
+        symbol=symbol,
+        interval=interval,
+        start_time=start,
+        end_time=end,
+        days=None if start else days,
+        source=source,
+        market=market,
+    )
+
+    async def _run() -> dict:
+        """在会话中依次下载并回测。"""
+        async with async_db_session() as db:
+            dl = await download_binance_data(params, db=db)
+            dataset_id = dl.get("dataset_id")
+            if not dataset_id:
+                raise RuntimeError("下载完成但未登记数据集 ID")
+            bp = QuantBacktestCreateSchema(
+                dataset_id=dataset_id,
+                strategy_name=strategy,
+                initial_cash=cash,
+                fee_rate=fee,
+                slippage=slippage,
+                leverage=leverage,
+                name=f"CLI-RUN-{strategy}-{symbol}",
+            )
+            obj = await create_backtest(bp, db=db)
+            out = QuantBacktestOutSchema.model_validate(obj).model_dump(mode="json")
+            result = out.get("result") or {}
+            return {
+                "status": "ok" if out.get("status") == 1 else "failed",
+                "strategy": strategy,
+                "symbol": symbol,
+                "interval": interval,
+                "market": market,
+                "leverage": out.get("leverage"),
+                "dataset": {"id": dataset_id, "name": dl.get("name"), "row_count": dl.get("row_count"), "downloaded": dl.get("downloaded")},
+                "download": {"file_path": dl.get("file_path"), "warnings": dl.get("warnings")},
+                "backtest": {
+                    "error": out.get("error"),
+                    "total_return": result.get("total_return"),
+                    "annualized_return": result.get("annualized_return"),
+                    "max_drawdown": result.get("max_drawdown"),
+                    "win_rate": result.get("win_rate"),
+                    "trade_count": result.get("trade_count"),
+                    "closed_trade_count": result.get("closed_trade_count"),
+                    "sharpe": result.get("sharpe"),
+                    "final_equity": result.get("final_equity"),
+                },
+            }
+
+    _print_json(asyncio.run(_run()))
+
+
 @quant_cli.command("live-list", help="列出模拟盘/实盘策略实例")  # 注册 live-list 命令，列出实时策略实例 | Register the live-list command
 def live_list_command(
     mode: Annotated[str | None, typer.Option("--mode", help="过滤模式：paper/live")] = None,  # 模式过滤参数，可空 | Mode filter parameter, nullable

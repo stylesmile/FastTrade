@@ -208,6 +208,24 @@ class StrategyAPI:
         return self.ledger.cash  # 返回账本现金余额 | Return ledger cash balance
 
     @property  # 声明属性装饰器 | Declare property decorator
+    def long_qty(self) -> float:  # 多头持仓数量访问器 | Long position quantity accessor
+        """多头持仓数量（与回测 TradeAPI 同义，事件模式策略普遍依赖）。
+
+        返回 | Returns:
+        - float: 账本当前多头数量 | Current long quantity from ledger.
+        """
+        return self.ledger.long_qty  # 委托账本返回多头数量 | Delegate to ledger
+
+    @property  # 声明属性装饰器 | Declare property decorator
+    def short_qty(self) -> float:  # 空头持仓数量访问器 | Short position quantity accessor
+        """空头持仓数量（与回测 TradeAPI 同义）。
+
+        返回 | Returns:
+        - float: 账本当前空头数量 | Current short quantity from ledger.
+        """
+        return self.ledger.short_qty  # 委托账本返回空头数量 | Delegate to ledger
+
+    @property  # 声明属性装饰器 | Declare property decorator
     def position(self) -> dict[str, float]:  # 持仓快照访问器 | Position snapshot accessor
         """持仓快照 | Position snapshot.
 
