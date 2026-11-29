@@ -19,15 +19,15 @@
 | 回测表 | `quant_astock_backtest` |
 | 实时实例表 | `quant_astock_live_strategy` |
 | 成交流水表 | `quant_astock_trade_record` |
-| CLI | **无 A股专用 CLI**，全部走 HTTP API（web3 的 `quant` CLI 不适用） |
+| CLI | `quant download-astock`（东方财富下载）、`quant backtest-astock`（回测）；模拟盘/实盘走 HTTP API |
 
 ## 五步闭环
 
 | 步骤 | 教程 | 核心动作 |
 | --- | --- | --- |
-| 1. 下载/导入 | [01-数据下载与导入](./01-数据下载与导入.md) | 本地 CSV 导入 `POST /quant-astock/import` |
+| 1. 下载/导入 | [01-数据下载与导入](./01-数据下载与导入.md) | 命令行 `quant download-astock` 或本地 CSV 导入 `POST /quant-astock/import` |
 | 2. 策略编写 | [02-策略编写](./02-策略编写.md) | 在 `user_data/strategies/` 写 `Strategy` 子类 |
-| 3. 回测 | [03-回测](./03-回测.md) | `POST /quant-astock/backtest` |
+| 3. 回测 | [03-回测](./03-回测.md) | `POST /quant-astock/backtest` 或命令行 `quant backtest-astock` |
 | 4. 模拟盘 | [04-模拟盘](./04-模拟盘.md) | `POST /quant-astock/live` + `mode=paper` + tick |
 | 5. 实盘 | [05-实盘](./05-实盘.md) | `mode=live` + `dry_run=true` + tick（当前不支持真实报单） |
 
@@ -37,6 +37,16 @@
 - 登录管理台，确认角色已具备 `module_quant_astock:*` 权限；菜单缺失时执行一次 `uv run python main.py quant init-menu --env=dev`（在 `backend/` 目录）。
 - 角色需具备以下权限码：`module_quant_astock:{data,chart,backtest,paper,live,key,position}:query` 与 `module_quant_astock:backtest:delete`。
 - 准备一份 A股 OHLCV CSV（六列格式见 [01](./01-数据下载与导入.md)）。
+
+## 三只 A股策略（命令行实操）
+
+| 编号 | 策略 | 实测（600519 日线 2023-01~2024-11） |
+| --- | --- | --- |
+| 033 | A-share-033 均线趋势 | -21.55%（趋势策略在下跌市受损） |
+| 034 | A-share-034 RSI 均值回归 | +20.06%（夏普 1.77，回撤仅 7.62%） |
+| 035 | A-share-035 布林突破 | -18.71%（假突破较多） |
+
+完整可复现步骤（下载 → 回测 → 结果解读）见 **[06-A股策略实操（命令行下载与回测）](./06-A股策略实操（命令行下载与回测）.md)**。
 
 ## 与其他分册的关系
 

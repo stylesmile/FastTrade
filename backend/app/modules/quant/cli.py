@@ -662,6 +662,66 @@ def live_stop_command(
     _print_json(asyncio.run(_run()))  # 同步运行协程并以 JSON 打印结果 | Run the coroutine synchronously and print the result as JSON
 
 
+@quant_cli.command("download-astock", help="下载 A 股 K 线（东方财富）并登记数据集")  # A股下载命令 | A-share download command
+def download_astock_command(
+    symbol: Annotated[str, typer.Option("--symbol", "-s", help="A股代码，如 600519.SH")],  # 代码 | symbol
+    interval: Annotated[str, typer.Option("--interval", "-i", help="周期，如 1d/1h/1w")] = "1d",  # 周期 | interval
+    start: Annotated[str, typer.Option("--start", help="起始日期 YYYYMMDD")] = "19900101",  # 起始 | start
+    end: Annotated[str, typer.Option("--end", help="结束日期 YYYYMMDD")] = "20500101",  # 结束 | end
+    env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 环境 | env
+) -> None:
+    """从东方财富下载 A股 K 线并登记数据集。"""
+    _setup_env(env)
+    from app.core.database import async_db_session
+    from app.modules.quant_market import service as market_service
+
+    async def _run() -> dict:
+        """在会话中下载并登记数据集。"""
+        async with async_db_session() as db:
+            return await market_service.download_dataset("astock", symbol, interval, db=db, start=start, end=end)
+
+    _print_json(asyncio.run(_run()))
+
+
+@quant_cli.command("backtest-astock", help="用 A 股数据集与策略执行回测")  # A股回测命令 | A-share backtest command
+def backtest_astock_command(
+    dataset: Annotated[int, typer.Option("--dataset", "-d", help="数据集ID")],  # 数据集 ID | Dataset id
+    strategy: Annotated[str, typer.Option("--strategy", "-s", help="策略类名")],  # 策略名 | Strategy name
+    cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 100000.0,  # 初始资金 | Initial cash
+    fee: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.0003,  # 费率 | Fee rate
+    slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0,  # 滑点 | Slippage
+    env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 环境 | env
+) -> None:
+    """用 A股数据集执行一次回测并打印结果摘要。"""
+    _setup_env(env)
+    from app.core.database import async_db_session
+    from app.modules.quant_market.schema import MarketBacktestCreateSchema
+    from app.modules.quant_market.service import create_backtest
+
+    params = MarketBacktestCreateSchema(
+        dataset_id=dataset, strategy_name=strategy, initial_cash=cash, fee_rate=fee, slippage=slippage,
+        name=f"CLI-ASTOCK-{strategy}-{dataset}",
+    )
+
+    async def _run() -> dict:
+        """在会话中创建回测并序列化结果。"""
+        async with async_db_session() as db:
+            obj = await create_backtest("astock", params, db=db)
+            result = obj.result or {}
+            return {
+                "status": "ok" if obj.status == 1 else "failed",
+                "strategy": strategy, "dataset_id": dataset,
+                "total_return": result.get("total_return"),
+                "max_drawdown": result.get("max_drawdown"),
+                "sharpe": result.get("sharpe"),
+                "win_rate": result.get("win_rate"),
+                "trade_count": result.get("trade_count"),
+                "error": obj.error,
+            }
+
+    _print_json(asyncio.run(_run()))
+
+
 @quant_cli.command("init-menu", help="幂等补入量化菜单与账户管理目录到既有数据库")  # 注册 init-menu 命令 | Register the init-menu command
 def init_menu_command(
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境参数，默认 dev | Environment parameter, defaults to dev

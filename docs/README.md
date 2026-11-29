@@ -179,7 +179,7 @@ front-web/src/views/
 按市场拆分的完整闭环教程，每个分册均含数据下载与导入、策略编写、回测、模拟盘、实盘五篇：
 
 - [Web3 / 币安量化教程](./web3/README.md) — 币安现货/合约，完整 CLI、`live:start/stop`、参数寻优、真实下单
-- [A股量化教程](./astock/README.md) — XTP 柜台（占位），本地 CSV 驱动，手动 tick
+- [A股量化教程](./astock/README.md) — XTP 柜台（占位），东方财富命令行下载 + 本地 CSV，手动 tick；含 [06-A股策略实操（命令行下载与回测）](./astock/06-A股策略实操（命令行下载与回测）.md) 三只 A-share 策略完整流程
 - [期货量化教程](./futures/README.md) — CTP / SimNow 仿真，本地 CSV 驱动，手动 tick
 
 > 三市场共用 `user_data/strategies/` 策略目录与 `Strategy` 基类；差异仅在数据源、数据表与柜台。端到端链路测试见 `backend/tests/test_quant_e2e_guide.py`。

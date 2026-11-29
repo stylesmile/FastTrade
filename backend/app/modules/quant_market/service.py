@@ -5,6 +5,8 @@
 （quant.execution.base.AccountLedger）在本地撮合，柜台适配器提供价格。
 """
 
+# ruff: noqa: E402  # 下方 ImportUtil.find_models() 必须先于模型导入执行，注册跨模块 relationship
+
 import asyncio
 import csv
 from datetime import UTC, datetime
@@ -15,8 +17,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.path_conf import PROJECT_ROOT, QUANT_DATA_DIR
+from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
+from app.utils.import_util import ImportUtil
+
+# 注册全部 ORM 模型：UserMixin.creator 等跨模块 relationship 按名字解析，
+# CLI 单独运行不会经过应用工厂自动发现，需显式触发（与 quant.runtime.service 一致）。
+ImportUtil.find_models(MappedBase)
 
 from ..quant.backtest.engine import load_candles, run_backtest
 from ..quant.execution.base import AccountLedger
@@ -166,6 +174,64 @@ def _csv_time(value: str) -> datetime:
         return parsed
     except ValueError:
         return _naive_utc()
+
+
+async def download_dataset(
+    market_key: str,
+    symbol: str,
+    interval: str,
+    *,
+    db: AsyncSession,
+    start: str = "19900101",
+    end: str = "20500101",
+    auth: AuthSchema | None = None,
+) -> dict[str, Any]:
+    """从行情源下载 K 线并登记为市场数据集（当前仅 A股接东方财富）。
+
+    下载行按 date 与本地已有数据去重合并，写入市场数据目录并登记数据集。
+    """
+    if market_key != "astock":  # 目前仅 A股接入下载 | Only A-share has a downloader
+        raise CustomException(msg=f"{market_key} 市场暂不支持下载，请导入本地 CSV")
+    from .download import fetch_astock_klines  # 延迟导入，避免无网络场景加载 httpx | Lazy import
+
+    rows = await fetch_astock_klines(symbol, interval, start=start, end=end)
+    if not rows:  # 无数据 | No data
+        raise CustomException(msg=f"未获取到 {symbol} {interval} 的行情数据")
+    market = get_market(market_key)  # 市场配置 | Market config
+    model = MARKET_MODELS[market_key]["dataset"]  # 数据集模型 | Dataset model
+
+    target = market.data_dir / f"{symbol.replace('/', '_')}_{interval}.csv"  # 目标 CSV | Target CSV
+    merged = _merge(_read_csv(target), rows)  # 去重合并 | Merge and dedupe
+    _write_csv(target, merged)  # 写回 CSV | Write CSV
+
+    name = _dataset_name(market_key, symbol, interval)  # 数据集名 | Dataset name
+    existing = await db.execute(select(model).where(model.name == name))  # 查已存在 | Query existing
+    obj = existing.scalar_one_or_none()  # 取对象 | Get object
+    values = {
+        "symbol": symbol,  # 代码 | Symbol
+        "interval": interval,  # 周期 | Interval
+        "source": "eastmoney",  # 数据来源 | Source tag
+        "file_path": _relative(target),  # 相对路径 | Relative path
+        "row_count": len(merged),  # 行数 | Row count
+        "start_time": _csv_time(merged[0]["date"]),  # 起始时间 | Start time
+        "end_time": _csv_time(merged[-1]["date"]),  # 结束时间 | End time
+        "description": f"A股下载：{symbol} {interval}",  # 备注 | Description
+    }
+    user_id = getattr(getattr(auth, "user", None), "id", None)  # 审计用户 | Audit user
+    if obj is None:  # 新建 | Create
+        obj = model(name=name, status=1, created_id=user_id, **values)
+        db.add(obj)
+    else:  # 更新 | Update
+        for key, value in values.items():
+            setattr(obj, key, value)
+        if user_id is not None:
+            obj.updated_id = user_id
+    await db.commit()  # 提交 | Commit
+    await db.refresh(obj)  # 回读 | Refresh
+    return {
+        "id": obj.id, "name": name, "symbol": symbol, "interval": interval,
+        "row_count": len(merged), "downloaded": len(rows), "file_path": _relative(target),
+    }
 
 
 async def list_datasets(market_key: str, db: AsyncSession, *, limit: int = 100) -> list[Any]:
