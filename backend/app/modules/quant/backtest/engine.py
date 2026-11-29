@@ -20,7 +20,12 @@ from ..data.quality import check_data_quality  # 导入数据质量检查 | Impo
 from ..execution.risk import RiskSettings  # 导入风控配置（与实盘共享）| Import risk settings shared with live mode
 from ..strategy.api import Candle, Strategy, TradeAPI  # 导入 K 线、策略基类与交易 API（回测撮合核心）| Import Candle, Strategy base and TradeAPI (matching core)
 from ..strategy.trading_base import bar_is_closed, parse_bar_time  # 导入收盘判定与时间解析 | Import the bar-closure check and timestamp parser
-from .metrics import buy_hold_return, calculate_enhanced_metrics, drawdown_periods  # 导入增强指标与回撤/基准分析 | Import enhanced metrics, drawdown and benchmark helpers
+from .metrics import (  # 导入增强指标、回撤、基准与月度收益 | Import enhanced metrics, drawdown, benchmark and monthly helpers
+    buy_hold_return,
+    calculate_enhanced_metrics,
+    drawdown_periods,
+    monthly_returns,
+)
 
 CSV_COLUMNS = ["date", "open", "high", "low", "close", "volume"]  # CSV 必需的六列：时间/开/高/低/收/量 | Required CSV columns: date/open/high/low/close/volume
 
@@ -394,6 +399,7 @@ def run_backtest(
         "max_drawdown": round(max_drawdown, 6),  # 最大回撤 | Maximum drawdown
         "buy_hold_return": round(benchmark, 6),  # buy&hold 基准收益 | Buy-and-hold benchmark
         "drawdown_periods": drawdowns,  # 回撤区间列表（峰/谷/修复）| Drawdown periods
+        "monthly_returns": monthly_returns(api.equity_curve, initial_cash=initial_cash),  # 每月收益（YYYY-MM/月末净值/收益率）| Monthly returns
         **enhanced,  # 增强指标：sharpe/sortino/calmar_ratio/profit_factor/var_95/cvar_95/expectancy/benchmark/excess | Enhanced metrics
         "trade_count": len(api.trades),  # 成交总笔数 | Total number of trades
         "closed_trade_count": len(closed_trades),  # 已平仓笔数 | Number of closed trades

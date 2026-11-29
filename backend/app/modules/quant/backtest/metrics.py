@@ -13,6 +13,45 @@ from typing import Any
 TRADING_DAYS_PER_YEAR = 365
 
 
+def monthly_returns(curve: list[dict[str, Any]], *, initial_cash: float = 0.0) -> list[dict[str, Any]]:
+    """按自然月拆解净值曲线，返回每月收益率与月末净值。
+
+    每月收益 = 当月末净值 / 上月末净值 - 1；首月上月基准取 ``initial_cash``
+    （为正时）否则取首月第一个净值点。输入按日期升序的净值快照列表。
+
+    参数:
+        curve: 净值曲线，每项含 date(ISO8601) 与 equity | Equity curve points.
+        initial_cash: 首月基准资金，>0 时作为首月的上月净值 | Base cash for the first month.
+
+    返回:
+        list[dict]: 每项含 month(YYYY-MM)/equity(月末净值)/return(月收益率)。
+    """
+    month_end: dict[str, float] = {}  # 月份 -> 该月最后一个净值 | Month -> last equity
+    for point in curve:  # 逐点扫描，后写覆盖同月较早值 | Later points overwrite earlier ones
+        date_text = str(point.get("date") or "")  # 日期文本 | Date text
+        equity = point.get("equity")  # 净值 | Equity
+        if len(date_text) < 7 or equity is None:  # 日期或净值无效 | Invalid point
+            continue
+        month = date_text[:7]  # YYYY-MM | Year-month
+        try:  # 数值转换 | Numeric conversion
+            month_end[month] = float(equity)
+        except (TypeError, ValueError):  # 非法数值跳过 | Skip invalid
+            continue
+
+    result: list[dict[str, Any]] = []  # 月度结果 | Monthly results
+    prev = float(initial_cash) if initial_cash and initial_cash > 0 else 0.0  # 上月基准 | Previous month equity
+    for month in sorted(month_end):  # 按月份升序 | Ascending months
+        equity = month_end[month]  # 月末净值 | Month-end equity
+        if prev <= 0:  # 无有效基准（首月且未给 initial_cash）| No valid base
+            prev = equity  # 用首月净值作基准，首月收益记为 0 | Use first equity as base
+            monthly = 0.0  # 首月收益 0 | Zero for first month
+        else:  # 有基准 | Has base
+            monthly = equity / prev - 1.0  # 月收益率 | Monthly return
+        result.append({"month": month, "equity": round(equity, 6), "return": round(monthly, 6)})  # 追加 | Append
+        prev = equity  # 更新基准 | Update base
+    return result  # 返回月度列表 | Return monthly list
+
+
 def _equity_values(curve: list[dict[str, Any]]) -> list[float]:
     """从净值曲线提取净值序列（过滤非法值）。"""
     return [float(p["equity"]) for p in curve if p.get("equity") is not None]

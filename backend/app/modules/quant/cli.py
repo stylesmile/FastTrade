@@ -690,6 +690,7 @@ def backtest_astock_command(
     cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 100000.0,  # 初始资金 | Initial cash
     fee: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.0003,  # 费率 | Fee rate
     slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0,  # 滑点 | Slippage
+    monthly: Annotated[bool, typer.Option("--monthly", help="输出每月收益明细")] = False,  # 月度收益开关 | Monthly returns flag
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 环境 | env
 ) -> None:
     """用 A股数据集执行一次回测并打印结果摘要。"""
@@ -708,7 +709,7 @@ def backtest_astock_command(
         async with async_db_session() as db:
             obj = await create_backtest("astock", params, db=db)
             result = obj.result or {}
-            return {
+            out = {
                 "status": "ok" if obj.status == 1 else "failed",
                 "strategy": strategy, "dataset_id": dataset,
                 "total_return": result.get("total_return"),
@@ -718,6 +719,9 @@ def backtest_astock_command(
                 "trade_count": result.get("trade_count"),
                 "error": obj.error,
             }
+            if monthly:  # 按需附带每月收益（YYYY-MM / 月末净值 / 月收益率）| Optional monthly detail
+                out["monthly_returns"] = result.get("monthly_returns") or []
+            return out
 
     _print_json(asyncio.run(_run()))
 
