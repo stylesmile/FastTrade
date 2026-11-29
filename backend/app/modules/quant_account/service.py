@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步会话 | Import a
 from app.core.exceptions import CustomException  # 导入业务异常 | Import domain exception
 from app.utils.crypto_util import CryptoUtil  # 导入敏感字段加解密 | Import secret encryption helper
 
-from .exchange_feed import fetch_binance_account, probe_binance_key, resolve_base_url  # 导入交易所账户拉取与连通性探测 | Import the exchange account feed and key probe
+from .exchange_feed import (  # 导入交易所账户拉取、连通性探测与逐仓平仓 | Import the account feed, key probe and per-position close
+    close_futures_position,
+    fetch_binance_account,
+    probe_binance_key,
+    resolve_base_url,
+)
 from .model import EXPECTED_BROKER, QuantExchangeKeyModel, QuantPositionModel  # 导入两张表模型与市场-柜台映射 | Import models and the market-to-broker map
 from .schema import (  # 导入请求/响应模型 | Import request and response schemas
     ExchangeKeyCreateSchema,
@@ -327,6 +332,35 @@ async def fetch_exchange_positions(db: AsyncSession, market: str, env: str, key_
     snapshot.setdefault("fetched_at", datetime.now(UTC).isoformat())  # 兜底拉取时刻 | Ensure the fetch time
     snapshot["total_unrealized_pnl"] = round(sum(float(row["unrealized_pnl"]) for row in snapshot["positions"]), 8)  # 未实现盈亏合计 | Total unrealized PnL
     return snapshot  # 返回快照 | Return the snapshot
+
+
+async def close_exchange_position(db: AsyncSession, market: str, env: str, symbol: str, side: str, key_id: int | None = None) -> dict:
+    """逐仓平掉一个交易所合约持仓（持仓快照页「平仓」按钮的服务入口）。
+
+    参数 | Parameters:
+        db: 数据库会话 | DB session.
+        market: 请求市场（web3 / binance，binance 柜台兄弟市场互通）| Requested market.
+        env: paper / live | Environment.
+        symbol: 合约交易对 | Futures symbol.
+        side: long / short | Position side.
+        key_id: 显式指定密钥（可选）| Optional explicit credential id.
+
+    返回 | Returns:
+        dict: 平仓结果 | Close outcome.
+    """
+    if EXPECTED_BROKER.get(market) != "binance":  # 只有币安柜台支持合约平仓 | Only binance broker supported
+        raise CustomException(msg="该市场未接入交易所合约平仓")  # 报错 | Raise
+    if side not in {"long", "short"}:  # 方向白名单 | Side allow-list
+        raise CustomException(msg="平仓方向只能是 long 或 short")  # 拒绝 | Reject
+    base_url = resolve_base_url(env)  # env -> 主机（未知 env 抛业务异常）| env to host
+    key = await _pick_key(db, market, env, key_id)  # 复用快照选密钥（含兄弟市场、env 隔离）| Reuse snapshot key picking
+    api_key = CryptoUtil.decrypt(key.api_key)  # 解密 Key | Decrypt
+    api_secret = CryptoUtil.decrypt(key.api_secret)  # 解密 Secret | Decrypt
+    result = await close_futures_position(base_url, api_key, api_secret, symbol, side)  # 委托逐仓平仓 | Delegate close
+    result["key_id"] = key.id  # 回填所用密钥 | Attach credential id
+    result["key_name"] = key.name  # 回填密钥名 | Attach credential name
+    result["env"] = env  # 回填环境 | Attach env
+    return result  # 返回结果 | Return
 
 
 async def test_exchange_key(db: AsyncSession | None, market: str, params: dict | object) -> dict:

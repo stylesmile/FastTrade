@@ -87,6 +87,30 @@ export interface ExchangeAccountSnapshot {
   fetched_at: string;
 }
 
+/** 逐仓平仓请求 */
+export interface ExchangePositionCloseForm {
+  /** 环境：paper-模拟盘，live-实盘 */
+  env: "paper" | "live";
+  /** 合约交易对，如 BTCUSDT */
+  symbol: string;
+  /** 持仓方向：long-平多，short-平空 */
+  side: "long" | "short";
+  /** 指定密钥 ID；不传时按 env 自动挑选 */
+  key_id?: number;
+}
+
+/** 逐仓平仓结果 */
+export interface ExchangePositionCloseResult {
+  symbol: string;
+  side: string;
+  closed: number;
+  fills: Array<Record<string, unknown>>;
+  message: string | null;
+  key_id: number | null;
+  key_name: string | null;
+  env: string | null;
+}
+
 /** 密钥连通性测试参数：表单明文（保存前）或已保存的 key_id */
 export interface KeyTestForm {
   key_id?: number;
@@ -130,6 +154,14 @@ export function createAccountApi(basePath: string) {
     },
     deleteKey(id: number) {
       return request<ApiResponse<{ id: number }>>({ url: `${basePath}/keys/${id}`, method: "delete" });
+    },
+    /** 逐仓平掉一个交易所合约持仓（真实资金，需二次确认） */
+    closeExchangePosition(data: ExchangePositionCloseForm) {
+      return request<ApiResponse<ExchangePositionCloseResult>>({
+        url: `${basePath}/exchange-position/close`,
+        method: "post",
+        data,
+      });
     },
     positions() {
       return request<ApiResponse<QuantPosition[]>>({ url: `${basePath}/positions`, method: "get" });

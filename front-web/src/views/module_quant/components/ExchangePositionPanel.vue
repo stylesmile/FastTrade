@@ -79,6 +79,19 @@
         <el-table-column prop="leverage" label="杠杆" width="80" />
         <el-table-column prop="liquidation_price" label="强平价" width="120" />
         <el-table-column prop="margin" label="保证金" width="120" />
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="danger"
+              size="small"
+              :loading="closingSymbol === row.symbol"
+              @click="handleClosePosition(row as ExchangePosition)"
+            >
+              平仓
+            </el-button>
+          </template>
+        </el-table-column>
       </el-table>
 
       <div class="mt-4 mb-2 font-semibold">资产余额</div>
@@ -99,7 +112,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { createAccountApi, type ExchangeAccountSnapshot, type ExchangeKey } from "@api/module_quant/account.ts";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { createAccountApi, type ExchangeAccountSnapshot, type ExchangeKey, type ExchangePosition } from "@api/module_quant/account.ts";
 import { isMissingExchangeKeyError, resolveKeyConfigTarget } from "./positionKeyGuard.ts";
 import { filterKeysForEnv } from "./positionKeyFilter.ts";
 
@@ -120,6 +134,7 @@ const keyOptions = ref<ExchangeKey[]>([]);
 const keyId = ref<number | undefined>(undefined);
 const loading = ref(false);
 const error = ref("");
+const closingSymbol = ref<string | null>(null);
 
 const description = computed(
   () =>
@@ -154,6 +169,49 @@ const fetchSnapshot = async () => {
     error.value = raw?.data?.msg || raw?.msg || raw?.message || "拉取失败，请检查密钥配置";
   } finally {
     loading.value = false;
+  }
+};
+
+/**
+ * 逐行平仓（真实资金，强制二次确认）。
+ * 服务端会重读交易所真实持仓并按 reduceOnly 市价平仓，页面数量仅作展示。
+ */
+const handleClosePosition = async (row: { symbol: string; side: "long" | "short"; qty: number }) => {
+  const isLive = props.env === "live";
+  const labelText = `${row.symbol} ${row.side === "long" ? "多头" : "空头"} ${row.qty}`;
+  try {
+    await ElMessageBox.confirm(
+      isLive
+        ? `这是【实盘真实资金】操作：将按市价平掉 ${labelText} 的全部真实持仓（只减仓，不会反向开仓）。确认执行？`
+        : `将按市价平掉模拟账户 ${labelText} 的全部持仓（只减仓，不会反向开仓）。确认执行？`,
+      isLive ? "实盘平仓确认" : "模拟盘平仓确认",
+      { type: "warning", confirmButtonText: "确认平仓", cancelButtonText: "取消", confirmButtonClass: "el-button--danger" },
+    );
+  } catch {
+    return;
+  }
+  closingSymbol.value = row.symbol;
+  try {
+    const payload = {
+      env: props.env,
+      symbol: row.symbol,
+      side: row.side,
+      // 显式指定当前下拉框选中的密钥，避免自动挑选与页面展示不一致
+      key_id: keyId.value,
+    };
+    const { data } = await api.closeExchangePosition(payload);
+    const closed = data?.data?.closed ?? 0;
+    if (closed > 0) {
+      ElMessage.success(`已平掉 ${row.symbol} ${closed} 笔`);
+    } else {
+      ElMessage.info(data?.data?.message || "当前已无持仓");
+    }
+    await fetchSnapshot();
+  } catch (e: unknown) {
+    const raw = e as { data?: { msg?: string }; msg?: string; message?: string };
+    ElMessage.error(raw?.data?.msg || raw?.msg || raw?.message || "平仓失败，请重试");
+  } finally {
+    closingSymbol.value = null;
   }
 };
 

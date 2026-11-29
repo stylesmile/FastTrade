@@ -23,6 +23,8 @@ from .schema import (  # 导入请求/响应模型 | Import schemas
     ExchangeKeyCreateSchema,
     ExchangeKeyOutSchema,
     ExchangeKeyUpdateSchema,
+    ExchangePositionCloseOutSchema,
+    ExchangePositionCloseSchema,
     KeyTestOutSchema,
     KeyTestSchema,
     PositionCreateSchema,
@@ -155,6 +157,31 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
         return SuccessResponse(data={"id": position_id}, msg="删除成功")  # 返回统一响应 | Unified response
 
     if supports_exchange_sync:  # 仅接入了交易所账户的市场开放 | Only markets wired to the exchange
+        @router.post("/exchange-position/close", summary=f"逐仓平掉{label}交易所合约持仓", response_model=ResponseSchema[ExchangePositionCloseOutSchema])
+        async def close_exchange_position_controller(
+            body: ExchangePositionCloseSchema,
+            auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:position:query"]))],
+            db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
+        ):
+            """逐仓平掉一个币安 U 本位合约持仓（真实资金，需二次确认）。
+
+            用途 | Purpose:
+                持仓快照页每行的「平仓」按钮入口。服务端重新读取真实持仓数量，
+                用 reduceOnly 市价单平仓，避免过期快照导致超平或误开反向仓。
+            """
+            # 实盘平仓需要额外权限（与读取实盘持仓同口径）：env 只是请求体字段，
+            # 若不校验，仅有 paper 权限的用户可传 env=live 平掉真实持仓。
+            if body.env == "live":  # 实盘环境 | Live environment
+                user = getattr(auth, "user", None)  # 当前用户 | Current user
+                is_super = bool(getattr(user, "is_superuser", False))  # 是否超管 | Superuser?
+                perms = set(getattr(auth, "permissions", None) or getattr(user, "permissions", None) or ())  # 权限集合 | Permission set
+                if not is_super and f"{perm_prefix}:position:live" not in perms and "*:*:*" not in perms:  # 缺少实盘权限 | Missing live permission
+                    raise CustomException(msg=f"实盘平仓需要额外权限：{perm_prefix}:position:live")  # 拒绝 | Deny
+            result = await service.close_exchange_position(
+                db, market, body.env, body.symbol, body.side, body.key_id
+            )  # 委托服务平仓 | Delegate close
+            return SuccessResponse(data=result, msg="平仓完成")  # 返回统一响应 | Unified response
+
         @router.get("/exchange-keys", summary=f"查询{label}持仓快照可选密钥", response_model=ResponseSchema[list[ExchangeKeyOutSchema]])
         async def list_snapshot_keys_controller(
             auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:key:query"]))],

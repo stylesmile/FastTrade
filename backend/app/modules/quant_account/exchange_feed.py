@@ -34,6 +34,7 @@ LIVE_FUTURES_BASE_URL = "https://fapi.binance.com"  # 实盘合约主机 | Live 
 
 SPOT_ACCOUNT_PATH = "/api/v3/account"  # 现货账户 | Spot account
 FUTURES_POSITION_PATH = "/fapi/v2/positionRisk"  # 合约持仓 | Futures positions
+FUTURES_ORDER_PATH = "/fapi/v1/order"  # 合约下单（逐仓平仓用）| Futures order placement (per-position close)
 PING_PATH = "/api/v3/ping"  # 公开探活（无鉴权），用于区分"网络不通"与"密钥无效" | Public ping to separate network failures from auth failures
 
 REQUEST_TIMEOUT = 15.0  # 单次请求超时（秒）| Per-request timeout in seconds
@@ -264,5 +265,87 @@ async def fetch_binance_account(base_url: str, api_key: str, api_secret: str, *,
             "fetched_at": datetime.now(UTC).isoformat(),  # 拉取时刻 | Fetch time
         }  # 结束返回 | End return
     finally:  # 无论成败都要关闭自建客户端 | Always close an owned client
+        if owns_client:  # 自建 | Owned
+            await target.aclose()  # 关闭 | Close
+
+
+async def close_futures_position(
+    base_url: str,
+    api_key: str,
+    api_secret: str,
+    symbol: str,
+    side: str,
+    *,
+    client: Any = None,
+) -> dict[str, Any]:
+    """逐仓平掉一个 U 本位合约持仓（币安 fapi 市价单）。
+
+    安全契约 | Safety contract：
+    - 平仓数量以交易所 ``positionRisk`` 的**当前真实持仓**为准，绝不使用页面传入量，
+      避免过期快照导致超平或误平（用户看到 1 手、实际已变 3 手时仍按真实 3 手平）。
+    - 强制 ``reduceOnly=true``：即便数量/方向算错，交易所也不会把它当成反向开仓。
+    - 多头发 SELL、空头发 BUY；hedge 模式透传 ``positionSide`` 避免平错腿。
+    - 合约路径只打合约主机（demo→demo-fapi，live→fapi），不在现货主机打 /fapi。
+
+    参数 | Parameters:
+        base_url: 现货主机（用于推导合约主机）| Spot host used to derive futures host.
+        api_key: 明文 API Key | Plaintext key.
+        api_secret: 明文 API Secret | Plaintext secret.
+        symbol: 合约交易对，如 BTCUSDT | Futures symbol.
+        side: long / short | Position side to close.
+        client: 可复用异步客户端 | Reusable async client.
+
+    返回 | Returns:
+        dict: ``{symbol, side, closed, fills}`` | Close outcome.
+    """
+    futures_base = _futures_base_url_for(base_url)  # 推导合约主机 | Derive futures host
+    owns_client = client is None  # 是否自建客户端 | Whether the client is owned here
+    target = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT, headers={"User-Agent": "FastTradeQuant/1.0"})
+    try:
+        # 1) 重新读真实持仓（不信任页面快照）| Re-read the live position, never trust the snapshot
+        raw = await _get(target, futures_base, FUTURES_POSITION_PATH, api_key, api_secret)
+        wanted = str(symbol or "").replace("/", "").upper()  # 归一化交易对 | Normalize symbol
+        target_qty = 0.0  # 命中的真实数量（带符号）| Matched signed quantity
+        position_side = "BOTH"  # 仓位模式 | Position mode
+        for item in raw if isinstance(raw, list) else []:
+            if str(item.get("symbol") or "").upper() != wanted:  # 只匹配目标合约 | Match target symbol only
+                continue
+            amount = float(item.get("positionAmt") or 0.0)  # 带符号数量 | Signed amount
+            if (side == "long" and amount > 0) or (side == "short" and amount < 0):  # 方向一致 | Same side
+                target_qty = amount  # 记录真实数量 | Record real qty
+                position_side = str(item.get("positionSide") or "BOTH")  # 仓位模式 | Position mode
+                break
+        if abs(target_qty) <= 0:  # 已无持仓 | Nothing to close
+            return {"symbol": wanted, "side": side, "closed": 0, "fills": [], "message": "当前无持仓"}
+        # 2) 平仓方向：多头 SELL、空头 BUY | Close side: long→SELL, short→BUY
+        order_side = "SELL" if side == "long" else "BUY"  # 反向单 | Opposite side
+        qty = abs(target_qty)  # 真实数量（正数）| Real absolute quantity
+        params: dict[str, Any] = {
+            "symbol": wanted,  # 合约 | Symbol
+            "side": order_side,  # 平仓方向 | Close side
+            "type": "MARKET",  # 市价单 | Market order
+            "quantity": f"{qty:.8f}".rstrip("0").rstrip("."),  # 数量格式 | Quantity format
+            "reduceOnly": "true",  # 只减仓，绝不反向开仓 | Reduce-only, never opens a reverse position
+            "timestamp": int(time.time() * 1000),  # 时间戳 | Timestamp
+            "recvWindow": 5000,  # 接收窗口 | Receive window
+        }
+        if position_side in {"LONG", "SHORT"}:  # hedge 模式透传仓位方向 | Pass position side in hedge mode
+            params["positionSide"] = position_side
+        params["signature"] = _sign(api_secret, params)  # 签名 | Sign
+        headers = {"X-MBX-APIKEY": api_key}  # API Key 头 | Key header
+        try:  # 下单 | Place order
+            response = await target.request("POST", f"{futures_base}{FUTURES_ORDER_PATH}", params=params, headers=headers)
+        except httpx.HTTPError as exc:  # 网络异常 | Network error
+            raise CustomException(msg=f"平仓下单请求失败（{type(exc).__name__}）") from exc
+        payload = response.json() if response.status_code < 400 else {}  # 解析 | Parse
+        if response.status_code >= 400 or (isinstance(payload, dict) and payload.get("code") and payload.get("msg")):
+            _raise_for_auth(payload if isinstance(payload, dict) else {}, response.status_code)  # 统一错误翻译 | Normalize errors
+        return {
+            "symbol": wanted,  # 合约 | Symbol
+            "side": side,  # 原持仓方向 | Original side
+            "closed": 1,  # 平仓笔数 | Closed count
+            "fills": [{"order_id": payload.get("orderId"), "qty": qty, "status": payload.get("status")}],  # 成交明细 | Fill detail
+        }
+    finally:  # 关闭自建客户端 | Close owned client
         if owns_client:  # 自建 | Owned
             await target.aclose()  # 关闭 | Close

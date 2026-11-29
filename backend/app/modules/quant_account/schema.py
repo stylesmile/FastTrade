@@ -128,6 +128,28 @@ class ExchangeAccountSnapshotOutSchema(BaseModel):
     fetched_at: str = Field(description="拉取时刻（UTC ISO8601）")  # 拉取时刻 | Fetch time
 
 
+class ExchangePositionCloseSchema(BaseModel):
+    """逐仓平仓请求 | Per-position close request."""
+
+    env: str = Field(pattern="^(paper|live)$", description="环境：paper-模拟盘，live-实盘")  # 环境 | Environment
+    symbol: str = Field(min_length=1, max_length=40, description="合约交易对，如 BTCUSDT")  # 合约 | Futures symbol
+    side: str = Field(pattern="^(long|short)$", description="持仓方向：long-平多，short-平空")  # 方向 | Position side
+    key_id: int | None = Field(default=None, description="指定密钥 ID；不传时按 env 自动挑选")  # 密钥 | Credential id
+
+
+class ExchangePositionCloseOutSchema(BaseModel):
+    """逐仓平仓结果 | Per-position close result."""
+
+    symbol: str = Field(description="合约交易对")  # 合约 | Symbol
+    side: str = Field(description="原持仓方向")  # 方向 | Side
+    closed: int = Field(description="平仓笔数，0 表示当前无持仓")  # 笔数 | Closed count
+    fills: list[dict] = Field(default_factory=list, description="成交明细")  # 成交 | Fills
+    message: str | None = Field(default=None, description="说明（如当前无持仓）")  # 说明 | Message
+    key_id: int | None = Field(default=None, description="本次使用的密钥 ID")  # 密钥 | Key id
+    key_name: str | None = Field(default=None, description="本次使用的密钥名称")  # 名称 | Key name
+    env: str | None = Field(default=None, description="环境")  # 环境 | Env
+
+
 class KeyTestSchema(BaseModel):
     """密钥连通性测试参数 | Credential connectivity test parameters."""
 
