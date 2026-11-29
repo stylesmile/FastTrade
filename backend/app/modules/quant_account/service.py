@@ -167,6 +167,80 @@ async def delete_position(db: AsyncSession, market: str, position_id: int) -> No
     await db.commit()  # 提交 | Commit
 
 
+def _snapshot_markets(market: str) -> list[str]:
+    """返回持仓快照可用的市场列表：binance 柜台下 web3 与 binance 互通，其余仅本市场。
+
+    参数 | Args:
+        market (str): 请求市场 | Requested market.
+
+    返回 | Returns:
+        list[str]: 候选市场（本市场优先）| Candidate markets, own market first.
+    """
+    candidates = [market]  # 本市场优先 | Own market first
+    if EXPECTED_BROKER.get(market) == "binance":  # binance 柜台兄弟市场互通 | Binance siblings share keys
+        candidates += [
+            candidate
+            for candidate, broker in EXPECTED_BROKER.items()
+            if broker == "binance" and candidate != market
+        ]
+    return candidates
+
+
+async def _get_snapshot_key(db: AsyncSession, market: str, key_id: int) -> QuantExchangeKeyModel:
+    """按 key_id 取快照密钥，允许 binance 兄弟市场 | Fetch a snapshot key by id across binance siblings.
+
+    参数 | Args:
+        db (AsyncSession): 数据库会话 | DB session.
+        market (str): 请求市场 | Requested market.
+        key_id (int): 密钥 ID | Key id.
+
+    返回 | Returns:
+        QuantExchangeKeyModel: 命中的密钥行 | The matched credential row.
+    """
+    obj = (
+        await db.execute(
+            select(QuantExchangeKeyModel).where(
+                QuantExchangeKeyModel.id == key_id,
+                QuantExchangeKeyModel.market.in_(_snapshot_markets(market)),
+            )
+        )
+    ).scalar_one_or_none()
+    if obj is None:  # 不存在或不属于可用市场 | Missing or outside candidate markets
+        raise CustomException(msg="交易所密钥不存在")  # 抛业务异常 | Raise
+    return obj
+
+
+async def list_snapshot_keys(db: AsyncSession, market: str, env: str) -> list[ExchangeKeyOutSchema]:
+    """列出持仓快照可选的密钥（binance 兄弟市场 + env 过滤）。
+
+    供前端「自动选择密钥」下拉框使用：web3 页能看到在「账户管理 → 币安」添加的
+    binance 柜台密钥，避免下拉框为空被误认为「没有密钥」。
+
+    参数 | Args:
+        db (AsyncSession): 数据库会话 | DB session.
+        market (str): 请求市场 | Requested market.
+        env (str): 环境 paper/live | Environment.
+
+    返回 | Returns:
+        list[ExchangeKeyOutSchema]: 脱敏密钥列表（本市场优先）| Masked key list, own market first.
+    """
+    rows = (
+        await db.execute(
+            select(QuantExchangeKeyModel)
+            .where(
+                QuantExchangeKeyModel.market.in_(_snapshot_markets(market)),
+                QuantExchangeKeyModel.broker == "binance",
+                QuantExchangeKeyModel.status == 1,
+            )
+            .order_by(QuantExchangeKeyModel.id)
+        )
+    ).scalars().all()
+    # 只列完整、env 匹配的密钥；本市场优先 | Complete + matching env only; own market first
+    usable = [row for row in rows if row.api_key and row.api_secret and (row.env == env)]
+    usable.sort(key=lambda row: (row.market != market, row.id))
+    return [_key_out(row) for row in usable]
+
+
 async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None) -> QuantExchangeKeyModel:
     """挑选拉取账户用的密钥 | Pick the credential used to fetch the account.
 
@@ -184,7 +258,8 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
         env 隔离始终生效：paper 请求绝不回退到 live 密钥，反之亦然 | Env isolation is strict.
     """
     if key_id is not None:  # 显式指定 | Explicit pick
-        obj = await _get_key(db, market, key_id)  # 取行（不存在抛业务异常）| Fetch, raises when missing
+        # 用快照专用取法：允许选中兄弟市场的密钥（下拉框会列出这些密钥）| Allow sibling-market keys listed in the dropdown
+        obj = await _get_snapshot_key(db, market, key_id)  # 取行（不存在抛业务异常）| Fetch, raises when missing
         if not obj.api_key or not obj.api_secret:  # 密钥不完整 | Incomplete credential
             raise CustomException(msg="该密钥未配置 API Key/Secret，无法拉取持仓")  # 报错 | Raise
         # 显式密钥的 env 必须与请求环境一致（审计 U4）：否则实盘密钥会被发往 demo 主机、
@@ -196,19 +271,7 @@ async def _pick_key(db: AsyncSession, market: str, env: str, key_id: int | None)
         if key_env != env:  # 环境不一致 | Env mismatch
             raise CustomException(msg=f"密钥 env={key_env} 与请求环境 {env} 不一致，请选用对应环境的密钥")  # 拒绝跨环境使用 | Refuse cross-env use
         return obj  # 返回 | Return
-    # binance 柜台的兄弟市场互通：Web3 与币安两个账户页都是 Binance 账户、指向同一主机，
-    # 用户在这两处配置的密钥应都能被任一页面的持仓快照使用；env 隔离仍严格保留。
-    # 其它柜台（xtp / ctp / stock）互不通用，仍只查本市场。
-    # Binance-broker siblings (web3 / binance) share the same venue; a key added in either
-    # account page must work for both snapshot pages. Env isolation stays strict; non-binance
-    # brokers remain isolated to their own market.
-    candidate_markets = [market]  # 请求市场优先 | Requested market first
-    if EXPECTED_BROKER.get(market) == "binance":  # 仅 binance 柜台互通 | Only binance broker shares keys
-        candidate_markets += [
-            candidate
-            for candidate, broker in EXPECTED_BROKER.items()
-            if broker == "binance" and candidate != market  # 兄弟市场 | Sibling market
-        ]
+    candidate_markets = _snapshot_markets(market)  # 候选市场（含 binance 兄弟市场）| Candidate markets
     rows = (
         await db.execute(
             select(QuantExchangeKeyModel)

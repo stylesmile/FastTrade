@@ -22,7 +22,20 @@
         </div>
       </template>
 
-      <el-alert v-if="error" type="error" show-icon :closable="false" :title="error" class="mb-3" />
+      <el-alert v-if="error" type="error" show-icon :closable="false" :title="error" class="mb-3">
+        <template #default>
+          <el-button
+            v-if="missingKey"
+            link
+            type="primary"
+            size="small"
+            class="ml-1"
+            @click="goConfigureKey"
+          >
+            去配置 API Key
+          </el-button>
+        </template>
+      </el-alert>
       <el-alert v-for="item in snapshot?.warnings ?? []" :key="item" type="warning" show-icon :closable="false" :title="item" class="mb-3" />
 
       <el-row :gutter="12" class="mb-4">
@@ -85,7 +98,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import { createAccountApi, type ExchangeAccountSnapshot, type ExchangeKey } from "@api/module_quant/account.ts";
+import { isMissingExchangeKeyError, resolveKeyConfigTarget } from "./positionKeyGuard.ts";
 import { filterKeysForEnv } from "./positionKeyFilter.ts";
 
 const props = defineProps<{
@@ -98,6 +113,7 @@ const props = defineProps<{
 }>();
 
 const api = createAccountApi(props.apiPath);
+const router = useRouter();
 
 const snapshot = ref<ExchangeAccountSnapshot | null>(null);
 const keyOptions = ref<ExchangeKey[]>([]);
@@ -114,6 +130,14 @@ const description = computed(
 
 /** 涨红跌绿：正盈亏红色、负盈亏绿色 */
 const pnlClass = (value: number) => (value > 0 ? "text-red-500" : value < 0 ? "text-green-500" : "");
+
+/** 当前错误是否为“尚未配置交易所密钥”，决定是否展示「去配置 API Key」按钮 */
+const missingKey = computed(() => isMissingExchangeKeyError(error.value));
+
+/** 跳转密钥配置页（兼容新旧两套菜单，缺失时回退到账户管理路径） */
+const goConfigureKey = () => {
+  void router.push(resolveKeyConfigTarget((name) => router.hasRoute(name)));
+};
 
 const fetchSnapshot = async () => {
   loading.value = true;
@@ -135,9 +159,9 @@ const fetchSnapshot = async () => {
 
 const fetchKeys = async () => {
   try {
-    const { data } = await api.keys();
-    // 只列与当前环境一致、已填全、启用的密钥；paper 页不列 live 密钥，
-    // 避免用户选错 env 被后端拒绝后误以为「加了 key 不生效」。
+    // 用快照专用端点：web3 页也能列出「账户管理 → 币安」添加的 binance 密钥。
+    // 端点已按 env 与完整性过滤，前端不再重复过滤（filterKeysForEnv 仅作兜底）。
+    const { data } = await api.snapshotKeys(props.env);
     keyOptions.value = filterKeysForEnv(data?.data, props.env);
   } catch {
     keyOptions.value = [];

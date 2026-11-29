@@ -115,6 +115,13 @@ export function createAccountApi(basePath: string) {
     keys() {
       return request<ApiResponse<ExchangeKey[]>>({ url: `${basePath}/keys`, method: "get" });
     },
+    /**
+     * 持仓快照可选的密钥（binance 兄弟市场互通，按 env 过滤）。
+     * 用于「自动选择密钥」下拉框：web3 页也能看到在「账户管理 → 币安」添加的密钥。
+     */
+    snapshotKeys(env: "paper" | "live") {
+      return request<ApiResponse<ExchangeKey[]>>({ url: `${basePath}/exchange-keys`, method: "get", params: { env } });
+    },
     createKey(data: ExchangeKeyForm) {
       return request<ApiResponse<ExchangeKey>>({ url: `${basePath}/keys`, method: "post", data });
     },

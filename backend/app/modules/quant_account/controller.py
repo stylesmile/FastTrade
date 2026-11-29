@@ -155,6 +155,22 @@ def build_router(market: str, perm_prefix: str, label: str, broker: str, path_pr
         return SuccessResponse(data={"id": position_id}, msg="删除成功")  # 返回统一响应 | Unified response
 
     if supports_exchange_sync:  # 仅接入了交易所账户的市场开放 | Only markets wired to the exchange
+        @router.get("/exchange-keys", summary=f"查询{label}持仓快照可选密钥", response_model=ResponseSchema[list[ExchangeKeyOutSchema]])
+        async def list_snapshot_keys_controller(
+            auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:key:query"]))],
+            db: Annotated[AsyncSession, Depends(db_getter)],
+            env: Annotated[str, Query(pattern="^(paper|live)$", description="环境：paper-模拟盘，live-实盘")] = "paper",
+        ):
+            """列出持仓快照可选的密钥（binance 兄弟市场互通，按 env 过滤）。
+
+            用途 | Purpose:
+                供前端「自动选择密钥」下拉框使用，列出本市场与 binance 兄弟市场、
+                指定环境且已填全的启用密钥，避免用户在「账户管理 → 币安」加的密钥
+                在 web3 持仓页下拉框里看不到。
+            """
+            rows = await service.list_snapshot_keys(db, market, env)  # 查可用密钥 | Fetch usable keys
+            return SuccessResponse(data=rows, msg="查询成功")  # 返回统一响应 | Unified response
+
         @router.get("/exchange-positions", summary=f"拉取{label}交易所持仓快照", response_model=ResponseSchema[ExchangeAccountSnapshotOutSchema])
         async def exchange_positions_controller(
             auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm_prefix}:position:query"]))],
