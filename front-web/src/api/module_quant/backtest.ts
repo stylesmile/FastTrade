@@ -62,6 +62,18 @@ export interface QuantStrategyTable {
   mode: "event" | "signal" | string;
   timeframe: string;
   doc: string;
+  /** 固定止损比例，0 表示关闭 */
+  stoploss: number;
+  /** 移动止损比例，0 表示关闭 */
+  trailing_stop: number;
+  /** 净值回撤熔断阈值，0 表示关闭 */
+  max_drawdown: number;
+  /** 指标预热所需 K 线数 */
+  startup_candle_count: number;
+  /** 是否允许同向加仓 */
+  allow_position_add: boolean;
+  /** 是否声明 param_space，可用于参数寻优 */
+  optimizable: boolean;
 }
 
 export interface QuantBacktestForm {

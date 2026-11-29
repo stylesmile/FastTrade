@@ -56,6 +56,37 @@ class StrategyInfo:
     doc: str  # 策略文档字符串 | Strategy documentation string
     cls: type[Strategy]  # 策略类对象 | The strategy class object
 
+    @property
+    def stoploss(self) -> float:
+        """固定止损比例（策略类属性，0 表示关闭）| Fixed stoploss ratio declared on the strategy class."""
+        return float(getattr(self.cls, "stoploss", 0.0) or 0.0)
+
+    @property
+    def trailing_stop(self) -> float:
+        """移动止损比例（0 表示关闭）| Trailing stop ratio declared on the strategy class."""
+        return float(getattr(self.cls, "trailing_stop", 0.0) or 0.0)
+
+    @property
+    def max_drawdown(self) -> float:
+        """净值回撤熔断阈值（0 表示关闭）| Max drawdown breaker declared on the strategy class."""
+        return float(getattr(self.cls, "max_drawdown", 0.0) or 0.0)
+
+    @property
+    def startup_candle_count(self) -> int:
+        """指标预热所需 K 线数 | Warm-up candle count declared on the strategy class."""
+        return int(getattr(self.cls, "startup_candle_count", 0) or 0)
+
+    @property
+    def allow_position_add(self) -> bool:
+        """是否允许同向加仓 | Whether pyramiding is enabled on the strategy class."""
+        return bool(getattr(self.cls, "allow_position_add", False))
+
+    @property
+    def optimizable(self) -> bool:
+        """是否声明了 param_space，可用于参数寻优 | Whether the strategy declares a parameter space."""
+        space = getattr(self.cls, "param_space", None)
+        return isinstance(space, dict) and bool(space)
+
 
 def _relative(path: Path) -> str:  # 转为相对路径 | Convert to a relative path
     """转成相对项目根目录路径。| Convert a path to one relative to the project root.
@@ -136,6 +167,12 @@ def load_strategies(directory: Path | None = None) -> list[StrategyInfo]:  # 扫
     """
     root = directory or QUANT_STRATEGY_DIR  # 确定扫描根目录 | Determine the scan root directory
     root.mkdir(parents=True, exist_ok=True)  # 确保目录存在（幂等）| Ensure the directory exists (idempotent)
+    # 策略文件可能 import 同目录的公共模块（如 _grid_trend_common）；用 spec_from_file_location
+    # 动态加载时不会自动把目录加入 sys.path，这里显式补上，避免 "No module named xxx"。
+    # Strategy files may import sibling helper modules; spec loading doesn't add the dir to sys.path.
+    root_str = str(root.resolve())
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
     strategies: list[StrategyInfo] = []  # 收集发现的策略 | Collect discovered strategies
 
     for path in sorted(root.rglob("*.py")):  # 递归遍历所有 .py 文件（排序保证确定性）| Recursively iterate all .py files (sorted for determinism)

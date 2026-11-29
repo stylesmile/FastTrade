@@ -160,13 +160,43 @@ class QuantLocalFileSchema(BaseModel):
 
 
 class QuantStrategyOutSchema(BaseModel):
-    """策略信息 | Strategy information."""
+    """策略信息（含生产核对所需的风控契约与寻优能力）| Strategy information with risk and optimization metadata."""
 
     name: str = Field(description="策略类名")  # 策略类名 | Strategy class name
     file: str = Field(description="策略文件相对路径")  # 策略文件相对路径 | Strategy file relative path
     mode: str = Field(description="策略模式：event-事件回调，signal-信号列")  # 策略模式 | Strategy mode
     timeframe: str = Field(default="", description="策略推荐周期")  # 策略推荐周期 | Recommended timeframe
     doc: str = Field(default="", description="策略类文档说明")  # 策略类文档说明 | Strategy docstring
+    stoploss: float = Field(default=0.0, description="固定止损比例，0 表示关闭")  # 固定止损 | Fixed stoploss
+    trailing_stop: float = Field(default=0.0, description="移动止损比例，0 表示关闭")  # 移动止损 | Trailing stop
+    max_drawdown: float = Field(default=0.0, description="净值回撤熔断阈值，0 表示关闭")  # 回撤熔断 | Drawdown breaker
+    startup_candle_count: int = Field(default=0, description="指标预热所需 K 线数")  # 预热根数 | Warm-up candles
+    allow_position_add: bool = Field(default=False, description="是否允许同向加仓")  # 是否允许加仓 | Pyramiding flag
+    optimizable: bool = Field(default=False, description="是否声明 param_space，可用于参数寻优")  # 可寻优标记 | Optimizable flag
+
+    @classmethod
+    def from_info(cls, info: Any) -> "QuantStrategyOutSchema":
+        """由策略描述对象构造输出 Schema，集中读取风控契约类属性。
+
+        参数:
+        - info (StrategyInfo): loader 发现的策略描述对象 | Discovered strategy descriptor.
+
+        返回:
+        - QuantStrategyOutSchema: 含风控与寻优元数据的输出模型 | Output model with risk and optimization metadata.
+        """
+        return cls(
+            name=info.name,
+            file=info.file,
+            mode=info.mode,
+            timeframe=info.timeframe,
+            doc=info.doc,
+            stoploss=info.stoploss,
+            trailing_stop=info.trailing_stop,
+            max_drawdown=info.max_drawdown,
+            startup_candle_count=info.startup_candle_count,
+            allow_position_add=info.allow_position_add,
+            optimizable=info.optimizable,
+        )
 
 
 class QuantBacktestCreateSchema(BaseModel):

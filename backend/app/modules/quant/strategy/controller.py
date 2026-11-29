@@ -47,13 +47,7 @@ async def list_quant_strategies_controller(  # 查询可用策略控制器 | Con
         调用 load_strategies 发现策略 -> 列表推导构造输出 Schema -> 包装为成功响应 | Call load_strategies -> build output schemas via list comprehension -> wrap as success response.
     """
     items = [  # 用列表推导收集策略输出对象 | Collect strategy output objects via list comprehension
-        QuantStrategyOutSchema(  # 构造单条策略输出 | Construct one strategy output
-            name=info.name,  # 策略名称 | Strategy name
-            file=info.file,  # 策略文件路径 | Strategy file path
-            mode=info.mode,  # 策略模式 | Strategy mode
-            timeframe=info.timeframe,  # 策略周期 | Strategy timeframe
-            doc=info.doc,  # 策略文档 | Strategy docstring
-        )  # 单条输出构造结束 | End of single output construction
+        QuantStrategyOutSchema.from_info(info)  # 由描述对象构造（含风控契约与寻优标记）| Build from descriptor incl. risk and optimization metadata
         for info in load_strategies()  # 遍历自动发现的策略 | Iterate auto-discovered strategies
     ]  # 列表推导结束 | End of list comprehension
     return SuccessResponse(data=items, msg="查询成功")  # 返回统一成功响应 | Return the standard success response

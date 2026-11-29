@@ -735,7 +735,18 @@ class TradeAPI:
         qty = self.long_qty * ratio if amount is None else min(float(amount), self.long_qty)  # 计算卖出量，不超过持仓 | Compute sell qty, capped by position
         if qty <= 0:  # 校验数量 | Validate quantity
             return False  # 数量非法，拒绝 | Reject invalid quantity
-        self._pending.append(Order(side="sell", qty=qty, signal_price=float(price or self.current_price), reason=reason))  # 构造卖出订单入队 | Build sell order and enqueue
+        self._pending.append(  # 构造卖出订单入队 | Build sell order and enqueue
+            Order(
+                side="sell",
+                qty=qty,
+                signal_price=float(price or self.current_price),
+                reason=reason,
+                # 平仓单同样透传单笔成本覆盖，与实盘 StrategyAPI.sell 保持一致 | Forward per-order cost overrides just like live StrategyAPI.sell
+                fee_rate_override=fee_rate,
+                slippage_override=slippage,
+                is_maker=is_maker,
+            )
+        )
         return True  # 下单请求被接受 | Order request accepted
 
     def sellshort(
@@ -837,7 +848,18 @@ class TradeAPI:
         qty = self.short_qty * ratio if amount is None else min(float(amount), self.short_qty)  # 计算平空量，不超过持仓 | Compute cover qty, capped by position
         if qty <= 0:  # 校验数量 | Validate quantity
             return False  # 数量非法，拒绝 | Reject invalid quantity
-        self._pending.append(Order(side="buycover", qty=qty, signal_price=float(price or self.current_price), reason=reason))  # 构造平空订单入队 | Build cover order and enqueue
+        self._pending.append(  # 构造平空订单入队 | Build cover order and enqueue
+            Order(
+                side="buycover",
+                qty=qty,
+                signal_price=float(price or self.current_price),
+                reason=reason,
+                # 平仓单同样透传单笔成本覆盖，与实盘 StrategyAPI.buycover 保持一致 | Forward per-order cost overrides just like live StrategyAPI.buycover
+                fee_rate_override=fee_rate,
+                slippage_override=slippage,
+                is_maker=is_maker,
+            )
+        )
         return True  # 下单请求被接受 | Order request accepted
 
     def close_all(self, reason: str = "close_all") -> bool:  # 一键平掉所有持仓 | Close all positions at once
