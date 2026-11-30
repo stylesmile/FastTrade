@@ -7,7 +7,7 @@
 | **管理后台** | [admin/README.md](./admin/README.md) | 登录与个性化、系统管理、日志与监控、定时任务与存储、运维与开发、AI 助手、权限与安全 |
 | **量化模块** | 本页 | 数据、策略、回测、命令行、API、模拟盘与实盘、执行架构、密钥配置 |
 
-> 期货功能的**命令行 + 界面**实操教程（下载数据/回测/模拟盘/实盘/脚本测试）另见 [doc/features](../doc/features/README.md)。
+> 期货功能的**命令行 + 界面**实操教程（下载数据/回测/模拟盘/实盘/脚本测试）另见 [docs/features](./features/README.md)。
 
 下文为量化模块总览；量化各分册的完整索引见 [§5 文档索引](#5-文档索引)。
 
@@ -185,6 +185,14 @@ front-web/src/views/
 - [期货量化教程](./futures/README.md) — CTP / SimNow 仿真，本地 CSV 驱动，手动 tick
 
 > 三市场共用 `user_data/strategies/` 策略目录与 `Strategy` 基类；差异仅在数据源、数据表与柜台。端到端链路测试见 `backend/tests/test_quant_e2e_guide.py`。
+
+### 期货命令行 + 界面实操
+
+「命令行 + 界面」双视角的期货链路教程，含两条期货链路辨析、黄金策略与端到端脚本测试：
+
+- [总览与两条期货链路](./features/README.md)
+- [下载数据](./features/01-下载数据.md) · [回测](./features/02-回测.md) · [模拟盘](./features/03-模拟盘.md) · [实盘](./features/04-实盘.md)
+- [脚本测试](./features/05-脚本测试.md) · [黄金激进策略与逐年收益](./features/06-黄金策略激进版与逐年收益.md)
 
 ### 管理后台
 
