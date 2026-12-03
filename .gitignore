@@ -54,3 +54,7 @@ user_data/data/**
 user_data/data/binance/*
 !user_data/data/binance/.gitkeep
 user_data/logs/
+
+# 研究脚本：只纳入源码与说明，忽略下载数据与回测输出产物
+research/**/data/
+research/**/output/
