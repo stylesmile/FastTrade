@@ -88,7 +88,7 @@
 [
   {
     "name": "SMA均线交叉",
-    "file": "user_data/strategies/sma_cross_strategy.py",
+    "file": "user_data/strategies/001_sma_cross_strategy.py",
     "mode": "event",
     "timeframe": "1h",
     "doc": "5/20 周期均线交叉策略。"
