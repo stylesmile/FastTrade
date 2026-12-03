@@ -97,7 +97,7 @@ def _info() -> StrategyInfo:
     )
     return StrategyInfo(
         name="演示合约策略",
-        file="user_data/strategies/demo.py",
+        file="user_data/strategies/099_demo.py",
         mode="event",
         timeframe="4h",
         doc="演示",

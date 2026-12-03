@@ -48,8 +48,43 @@ def _dataset_id(obj) -> int:
 # ---------------------------------------------------------------------------
 # web3（币安）：导入 → 回测 → 模拟盘 → 实盘（dry-run）
 # ---------------------------------------------------------------------------
-def test_web3_e2e_chain(test_client, auth_headers) -> None:
-    """web3 链路：导入数据 → 回测 → paper 实例 tick → live(dry-run) 实例 tick。"""
+def test_web3_e2e_chain(test_client, auth_headers, monkeypatch) -> None:
+    """web3 链路：导入数据 → 回测 → paper 实例 tick → live(dry-run) 实例 tick。
+
+    tick 用 monkeypatch 注入离线 K 线，避免依赖币安实时行情（网络超时会让测试随机失败）。
+    """
+    from app.modules.quant.execution import exchange as exch
+    from app.modules.quant.execution import runner as exec_runner
+    from app.modules.quant.strategy.api import Candle
+
+    async def fake_fetch_klines_async(symbol, interval, limit=300):
+        """返回确定性离线 K 线：最后一根未收盘，供 next_open 口径撮合。"""
+        base = datetime(2024, 1, 1, tzinfo=UTC)
+        out = []
+        for i in range(max(int(limit or 60), 60)):
+            close = 100.5 + i
+            out.append(Candle(
+                date=(base + timedelta(hours=i)).isoformat(),
+                open=100.0 + i,
+                high=101.0 + i,
+                low=99.0 + i,
+                close=close,
+                volume=1000.0,
+            ))
+        # 末根标成"正在形成"（未来时间），让 _resolve_signal_and_price 按 next_open 成交
+        out[-1] = Candle(
+            date=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            open=out[-1].close,
+            high=out[-1].close + 1,
+            low=out[-1].close - 1,
+            close=out[-1].close + 0.5,
+            volume=1000.0,
+        )
+        return out
+
+    monkeypatch.setattr(exch, "fetch_klines_async", fake_fetch_klines_async)
+    monkeypatch.setattr(exec_runner, "fetch_klines_async", fake_fetch_klines_async)
+
     csv_path = QUANT_DATA_DIR / f"e2e_{uuid.uuid4().hex[:8]}.csv"
     _write_csv(csv_path)
     # 合成交易对，避免测试导入污染真实 BTCUSDT 数据集

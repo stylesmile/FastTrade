@@ -60,13 +60,29 @@ def test_binance_futures_chain(test_client, auth_headers, monkeypatch) -> None:
     """合约链路：POST /quant/data/download(market=futures) → 回测 → paper tick → live(dry_run) tick。"""
     from app.modules.quant.data import binance_download as bd
     from app.modules.quant.data import service as data_service
+    from app.modules.quant.execution import exchange as exch
+    from app.modules.quant.execution import runner as exec_runner
+    from app.modules.quant.strategy.api import Candle
 
     async def fake_fetch_rows(*args, **kwargs):
         """mock 下载器：返回确定性合约 K 线，不访问网络。"""
         return bd.FetchResult(rows=_candle_rows(60), requests=1)
 
+    async def fake_fetch_klines_async(symbol, interval, limit=300):
+        """mock 行情拉取：返回确定性离线 K 线，避免 tick 访问币安实时行情。"""
+        rows = _candle_rows(max(int(limit or 60), 60))
+        out = [Candle(r["date"], r["open"], r["high"], r["low"], r["close"], r["volume"]) for r in rows]
+        out[-1] = Candle(
+            date=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            open=out[-1].close, high=out[-1].close + 1,
+            low=out[-1].close - 1, close=out[-1].close + 0.5, volume=1000.0,
+        )
+        return out
+
     monkeypatch.setattr(bd, "fetch_rows", fake_fetch_rows)
     monkeypatch.setattr(data_service, "fetch_rows", fake_fetch_rows)
+    monkeypatch.setattr(exch, "fetch_klines_async", fake_fetch_klines_async)
+    monkeypatch.setattr(exec_runner, "fetch_klines_async", fake_fetch_klines_async)
 
     # 使用合成交易对，避免 mock 数据合并进真实 BTCUSDT 数据文件（测试隔离）
     symbol = f"ZZTEST{uuid.uuid4().hex[:6].upper()}USDT"
