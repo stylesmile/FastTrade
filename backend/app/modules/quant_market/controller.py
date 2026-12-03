@@ -72,8 +72,9 @@ def build_router(market_key: str, label: str) -> APIRouter:
     async def import_controller(
         data: MarketImportSchema,
         auth: Annotated[AuthSchema, Security(AuthPermission([f"{perm}:data:import"]))],
-        db: Annotated[AsyncSession, Depends(db_getter)],
+        db: Annotated[AsyncSession, Depends(db_getter_autocommit)],
     ):
+        # service.import_dataset 内部自行 commit + refresh，须用无外层 begin() 的会话。
         result = await service.import_dataset(market_key, data, db=db, auth=auth)
         return SuccessResponse(data=result, msg="导入完成")
 

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步数据库会话�
 
 from app.common.response import ResponseSchema, SuccessResponse  # 导入统一响应包装 | Import unified response wrappers
 from app.core.base_schema import AuthSchema  # 导入认证信息模型 | Import the auth schema
-from app.core.dependencies import AuthPermission, db_getter  # 导入权限校验与数据库会话依赖 | Import permission and DB session dependencies
+from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限校验与数据库会话依赖 | Import permission and DB session dependencies
 from app.core.router_class import OperationLogRoute  # 导入带操作日志的自定义路由类 | Import the custom route class with operation logging
 
 from ..schema import (  # 导入请求/响应模型 | Import request/response schemas
@@ -138,7 +138,7 @@ async def get_quant_candles_controller(  # 查询 K 线控制器 | Candles contr
 async def download_quant_data_controller(  # 下载数据控制器 | Download data controller
     data: QuantDataDownloadSchema,  # 请求体：下载参数 | Request body: download parameters
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:data:download"]))],  # 认证信息，需 data:download 权限 | Auth info, requires data:download permission
-    db: Annotated[AsyncSession, Depends(db_getter)],  # 数据库会话 | Database session
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 无外层 begin 的会话：service.upsert_dataset 内部 commit+refresh | No outer begin: upsert_dataset commits and refreshes itself
 ):
     """从币安下载指定交易对与周期的 K 线到本地 CSV | Download candles of a given pair and interval from Binance to a local CSV.
 
@@ -162,7 +162,7 @@ async def download_quant_data_controller(  # 下载数据控制器 | Download da
 async def import_quant_data_controller(  # 导入数据控制器 | Import data controller
     data: QuantDataImportSchema,  # 请求体：导入参数 | Request body: import parameters
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:data:import"]))],  # 认证信息，需 data:import 权限 | Auth info, requires data:import permission
-    db: Annotated[AsyncSession, Depends(db_getter)],  # 数据库会话 | Database session
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 无外层 begin 的会话：service.upsert_dataset 内部 commit+refresh | No outer begin: upsert_dataset commits and refreshes itself
 ):
     """导入本地 CSV 并登记数据集 | Import a local CSV and register the dataset.
 
