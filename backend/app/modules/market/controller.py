@@ -8,7 +8,7 @@ hot-symbol and keyword search. Permission codes use ``module_market:*``.
 
 from typing import Annotated  # 导入类型标注 | Import typing annotation
 
-from fastapi import APIRouter, Depends, Query, Security  # 导入路由与依赖 | Import router and DI helpers
+from fastapi import APIRouter, Depends, Path, Query, Security  # 导入路由与依赖 | Import router and DI helpers
 from sqlalchemy.ext.asyncio import AsyncSession  # 导入异步会话 | Import async session
 
 from app.common.response import ResponseSchema, SuccessResponse  # 导入统一响应 | Import unified responses
@@ -16,8 +16,9 @@ from app.core.base_schema import AuthSchema  # 导入鉴权上下文 | Import au
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限与会话依赖 | Import permission and session dependencies
 from app.core.router_class import OperationLogRoute  # 导入操作日志路由类 | Import operation-log route class
 
+from . import news as news_service  # 导入新闻服务 | Import the news service
 from . import service  # 导入业务服务 | Import the service
-from .schema import SymbolOutSchema, WatchlistCreateSchema, WatchlistOutSchema  # 导入请求/响应模型 | Import schemas
+from .schema import NewsItemSchema, SymbolOutSchema, WatchlistCreateSchema, WatchlistOutSchema  # 导入请求/响应模型 | Import schemas
 
 MarketRouter = APIRouter(route_class=OperationLogRoute, tags=["行情管理"])  # 行情域路由 | Market domain router
 
@@ -131,3 +132,21 @@ async def search_symbols_controller(
     """
     rows = service.search_symbols(market, keyword, limit=limit)  # 检索标的 | Search symbols
     return SuccessResponse(data=[SymbolOutSchema(**row) for row in rows], msg="查询成功")  # 返回成功响应 | Return success
+
+
+@MarketRouter.get("/news/{category}", summary="查询 Web3 新闻", response_model=ResponseSchema[list[NewsItemSchema]])
+async def list_news_controller(
+    category: Annotated[str, Path(pattern="^(web3|btc|eth)$", description="新闻分类：web3 / btc / eth")],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_market:ai:query"]))],
+):
+    """查询 Web3 / BTC / ETH 新闻（服务端 RSS 代理 + 缓存）| List Web3 news via server-side RSS proxy.
+
+    参数 / Parameters:
+        - category: 新闻分类，只允许 web3 / btc / eth | News category, one of web3 / btc / eth.
+        - auth: 当前登录用户上下文 | Current auth context.
+
+    返回 / Returns:
+        统一响应信封，data 为新闻条目列表 | Envelope with a list of news items in data.
+    """
+    items = news_service.get_news(category)  # 查询并缓存 | Fetch with cache
+    return SuccessResponse(data=[NewsItemSchema(**item) for item in items], msg="查询成功")  # 返回成功响应 | Return success

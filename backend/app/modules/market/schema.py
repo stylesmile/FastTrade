@@ -56,3 +56,13 @@ class SymbolOutSchema(BaseModel):
     market: str = Field(description="市场：us_stock/crypto/forex/futures/hk_stock/astock")  # 市场 | Market
     symbol: str = Field(description="标的代码")  # 标的代码 | Symbol
     name: str = Field(description="标的显示名")  # 显示名 | Name
+
+
+class NewsItemSchema(BaseModel):
+    """Web3 新闻条目 | Web3 news item."""
+
+    title: str = Field(description="新闻标题")  # 标题 | Title
+    link: str = Field(description="原文链接")  # 链接 | Link
+    summary: str = Field(description="摘要（最多 300 字）")  # 摘要 | Summary
+    pub_date: str = Field(description="发布时间，ISO 8601；原站无日期时为空串")  # 发布时间 | Published at
+    source: str = Field(description="RSS 来源名称")  # 来源 | Source

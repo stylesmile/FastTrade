@@ -42,6 +42,23 @@ export function marketLabel(market: string): string {
   return MARKET_OPTIONS.find((item) => item.value === market)?.label ?? market;
 }
 
+/** Web3 新闻条目（服务端 RSS 代理返回） */
+export interface MarketNewsItem {
+  /** 新闻标题 */
+  title: string;
+  /** 原文链接 */
+  link: string;
+  /** 摘要（最多 300 字） */
+  summary: string;
+  /** 发布时间，ISO 8601；原站无日期时为空串 */
+  pub_date: string;
+  /** RSS 来源名称 */
+  source: string;
+}
+
+/** 新闻分类：web3-行业新闻，btc-比特币，eth-以太坊 */
+export type NewsCategory = "web3" | "btc" | "eth";
+
 /** 行情域 API */
 export const MarketAPI = {
   /** 查询我的自选股 */
@@ -63,5 +80,9 @@ export const MarketAPI = {
   /** 按关键词检索标的（精确代码优先） */
   searchSymbols(market: MarketKey, keyword: string, limit = 20) {
     return request<ApiResponse<MarketSymbol[]>>({ url: "/market/symbols/search", method: "get", params: { market, keyword, limit } });
+  },
+  /** 查询 Web3 / BTC / ETH 新闻（服务端 RSS 代理，带缓存） */
+  news(category: NewsCategory) {
+    return request<ApiResponse<MarketNewsItem[]>>({ url: `/market/news/${category}`, method: "get" });
   },
 };

@@ -43,6 +43,21 @@ def _assert_market_tree(directory) -> None:
     assert key_page["component_path"] == EXPECTED_KEY_COMPONENT, f"AI 密钥管理组件路径错误：{key_page['component_path']}"
     assert key_page["permission"] == EXPECTED_PERMISSION, f"AI 密钥管理页权限码应复用行情域 ai:query：{key_page['permission']}"
     assert key_page["type"] == 2, "AI 密钥管理应为页面节点"
+    # web3 子目录：三个新闻页面（web3 / BTC / ETH）
+    assert "web3" in children, f"行情目录下应有 web3 子目录，实际：{sorted(children)}"
+    web3 = children["web3"]
+    assert web3["type"] == 1, "web3 应为目录节点"
+    news_pages = {child["route_path"]: child for child in web3.get("_children", web3.get("children", []))}
+    assert set(news_pages) == {"news", "btc-news", "eth-news"}, f"web3 下应有三个新闻页，实际：{sorted(news_pages)}"
+    for route, component in (
+        ("news", "module_market/web3/news/index"),
+        ("btc-news", "module_market/web3/btc-news/index"),
+        ("eth-news", "module_market/web3/eth-news/index"),
+    ):
+        page = news_pages[route]
+        assert page["component_path"] == component, f"{route} 组件路径错误：{page['component_path']}"
+        assert page["permission"] == EXPECTED_PERMISSION, f"{route} 权限码应复用 module_market:ai:query"
+        assert page["type"] == 2, f"{route} 应为页面节点"
 
 
 def test_quant_menu_tree_has_market_directory() -> None:

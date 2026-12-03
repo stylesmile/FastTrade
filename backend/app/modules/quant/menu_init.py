@@ -276,10 +276,25 @@ MARKET_AI_PAGE["_children"] = [  # AI 分析页下挂按钮级权限节点 | Att
 MARKET_AI_KEY_PAGE = _page("行情-AI API密钥管理", "module_market:ai:query", "MarketAiKey", "ai-key",  # 密钥管理页：名称、权限、路由名、路径 | Key page: name, permission, route name, path
                            "module_market/ai-key/index", "ri:key-2-line", 2, "管理 AI 模型 API 密钥（增删改查/激活/连通性测试）")  # 组件、图标、排序、描述 | Component, icon, order, description
 
+# Web3 新闻子目录：行情 > Web3 > 三个新闻页（复用行情域 ai:query 权限）| Web3 news subdirectory under Market
+MARKET_WEB3_NEWS_PAGES = [  # 三个新闻页规格：名称、路由名、路径、组件、图标、排序、描述 | Page specs: name, route name, path, component, icon, order, description
+    ("行情-Web3新闻", "MarketWeb3News", "news", "module_market/web3/news/index", "ri:newspaper-line", 1, "Web3 行业新闻汇总（服务端 RSS 代理）"),
+    ("行情-BTC新闻汇总", "MarketWeb3BtcNews", "btc-news", "module_market/web3/btc-news/index", "ri:bitcoin-line", 2, "比特币 BTC 新闻汇总"),
+    ("行情-ETH新闻汇总", "MarketWeb3EthNews", "eth-news", "module_market/web3/eth-news/index", "ri:ethereum-line", 3, "以太坊 ETH 新闻汇总"),
+]
+MARKET_WEB3_DIRECTORY = _directory(  # 构造 web3 子目录 | Build the Web3 subdirectory
+    "行情-Web3", "MarketWeb3", "web3", "ri:exchange-2-line", 3,  # 目录基础参数 | Directory base params
+    "Web3 新闻：行业 / BTC / ETH 汇总",  # 目录描述 | Directory description
+    [
+        _page(name, "module_market:ai:query", route_name, route_path, component, icon, order, desc)
+        for name, route_name, route_path, component, icon, order, desc in MARKET_WEB3_NEWS_PAGES
+    ],
+)
+
 MARKET_MENU = _directory(  # 构造行情菜单树 | Build the Market menu tree
     "行情", "Market", "/market", "ri:line-chart-line", 6,  # 目录基础参数：名称、路由名、路径、图标、排序 | Directory base params: name, route name, path, icon, order
     "行情：自选股管理与 AI 研究分析",  # 目录描述 | Directory description
-    [MARKET_AI_PAGE, MARKET_AI_KEY_PAGE],  # 子页面列表 | List of child pages
+    [MARKET_AI_PAGE, MARKET_AI_KEY_PAGE, MARKET_WEB3_DIRECTORY],  # 子页面列表 | List of child pages
 )  # 行情菜单树构造结束 | End of the Market menu tree
 
 
@@ -292,6 +307,64 @@ QUANT_MENU_TREE: list[dict] = [  # 量化与账户菜单树常量列表 | Consta
     _market_menu("量化-期货", "QuantFutures", "/quant-futures", "ri:bar-chart-box-line", 10,  # 期货菜单：名称、路由名、路径、图标、排序 | Futures menu: name, route name, path, icon, order
                  "期货量化：CTP 柜台适配（默认离线/模拟）", "QuantFutures", "module_quant_futures"),  # 期货菜单：描述、前缀、权限前缀 | Futures menu: description, prefix, permission prefix
 ]  # 菜单树列表结束 | End of the menu tree list
+
+
+async def _sync_menu_children(db: AsyncSession, parent: MenuModel, children: list[dict], counters: dict[str, int]) -> None:
+    """递归同步某个父节点下的子菜单（页面与嵌套目录）。
+
+    参数:
+        db: 异步数据库会话。
+        parent: 已落库的父菜单节点。
+        children: 待同步的子节点规格列表（含 _children 内部键）。
+        counters: created / skipped 计数字典，原地累加。
+
+    返回:
+        None。
+    """
+    for child in children:  # 遍历子节点 | Iterate child nodes
+        child_buttons = child.get("_children", []) if child.get("type") != 1 else []  # 目录的 _children 是页面，不是按钮 | Directory children are pages, not buttons
+        child_values = {k: v for k, v in child.items() if k != "_children"}  # 排除内部键 | Strip internal key
+        child_existing = (
+            await db.execute(
+                select(MenuModel).where(
+                    MenuModel.route_path == child["route_path"],
+                    MenuModel.parent_id == parent.id,
+                    MenuModel.is_deleted.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+        if child_existing:  # 已存在：同步关键字段 | Exists: sync key fields
+            for field in ("component_path", "permission", "route_name", "title"):
+                if child.get(field) is not None and getattr(child_existing, field, None) != child[field]:
+                    setattr(child_existing, field, child[field])
+            counters["skipped"] += 1
+            page_node = child_existing
+        else:  # 不存在：新建 | Missing: create
+            page_node = MenuModel(**child_values, parent_id=parent.id)
+            db.add(page_node)
+            await db.flush()
+            counters["created"] += 1
+
+        # 嵌套目录：递归处理其下的页面 | Nested directory: recurse into its pages
+        if child.get("type") == 1 and child.get("_children"):
+            await _sync_menu_children(db, page_node, child["_children"], counters)
+
+        # 页面下的按钮权限节点 | Button permissions under a page
+        for button in child_buttons:
+            button_existing = (
+                await db.execute(
+                    select(MenuModel).where(
+                        MenuModel.permission == button["permission"],
+                        MenuModel.parent_id == page_node.id,
+                        MenuModel.is_deleted.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+            if button_existing:
+                counters["skipped"] += 1
+                continue
+            db.add(MenuModel(**button, parent_id=page_node.id))
+            counters["created"] += 1
 
 
 async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
@@ -333,6 +406,8 @@ async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
     if legacy:  # 若存在旧目录需要处理 | If any legacy directory was processed
         await db.flush()  # 刷新会话使软删除生效 | Flush the session to apply the soft deletions
 
+    counters = {"created": created, "skipped": skipped}  # 递归共享计数器 | Shared counters for recursion
+
     for node in QUANT_MENU_TREE:  # 遍历三套菜单树 | Iterate over the three menu trees
         children = node.get("_children", [])  # 取出子菜单列表，默认空列表 | Extract the child menu list, defaulting to empty
         payload = {k: v for k, v in node.items() if k != "_children"}  # 排除内部键 _children 得到入库字段 | Exclude the internal _children key to get persistence fields
@@ -359,49 +434,10 @@ async def ensure_quant_menus(db: AsyncSession) -> dict[str, int]:
             await db.flush()  # 刷新会话以获取主键 | Flush the session to obtain the primary key
             created += 1  # 新建计数加一 | Increment the created counter
 
-        # 父节点已存在时也补齐缺失的子菜单（支持版本升级追加页面） | Also backfill missing child menus when the parent exists (supports adding pages on upgrade)
-        for child in children:  # 遍历每个子页面 | Iterate over each child page
-            child_buttons = child.get("_children", [])  # 取出页面下的按钮节点（如有）| Extract button nodes under the page (if any)
-            child_values = {k: v for k, v in child.items() if k != "_children"}  # 排除内部键，得到入库字段 | Exclude the internal key to get persistence fields
-            child_existing = (  # 按路由路径与父 ID 查询已存在的子菜单 | Query an existing child menu by route path and parent ID
-                await db.execute(  # 执行查询 | Execute the query
-                    select(MenuModel).where(  # 构造子菜单查询条件 | Build the child menu query conditions
-                        MenuModel.route_path == child["route_path"],  # 匹配子菜单路由路径 | Match the child route path
-                        MenuModel.parent_id == parent.id,  # 匹配父节点 ID | Match the parent node ID
-                        MenuModel.is_deleted.is_(False),  # 仅未删除记录 | Only non-deleted records
-                    )  # 查询条件结束 | End of query conditions
-                )  # 查询执行结束 | End of query execution
-            ).scalar_one_or_none()  # 取回至多一个结果 | Retrieve at most one result
-            if child_existing:  # 若子菜单已存在 | If the child menu already exists
-                # 同步已存在子菜单的关键字段，修正历史错误路径 | Sync key fields of the existing child menu, fixing historical wrong paths
-                for field in ("component_path", "permission", "route_name", "title"):  # 遍历需要同步的关键字段 | Iterate over key fields to sync
-                    if child.get(field) is not None and getattr(child_existing, field, None) != child[field]:  # 仅当新值非空且与旧值不同时更新 | Update only when the new value is non-null and differs from the old one
-                        setattr(child_existing, field, child[field])  # 同步字段值到已存在子菜单 | Sync the field value onto the existing child menu
-                skipped += 1  # 已存在计数加一 | Increment the skipped counter
-                page_node = child_existing  # 复用已存在页面节点，供下方补按钮 | Reuse the existing page node for button backfill below
-            else:  # 页面不存在则新建 | Create the page when missing
-                page_node = MenuModel(**child_values, parent_id=parent.id)  # 构造并加入新子菜单，绑定父 ID | Build and add a new child menu bound to the parent ID
-                db.add(page_node)  # 加入会话 | Add to session
-                await db.flush()  # 刷新以获取页面主键 | Flush to obtain the page primary key
-                created += 1  # 新建计数加一 | Increment the created counter
-
-            # 幂等补齐页面下的按钮权限节点（如回测删除按钮） | Idempotently backfill button permission nodes under the page (e.g. backtest delete)
-            for button in child_buttons:  # 遍历按钮节点 | Iterate over button nodes
-                button_existing = (  # 按权限标识与父 ID 查询已存在的按钮 | Query an existing button by permission and parent ID
-                    await db.execute(  # 执行查询 | Execute the query
-                        select(MenuModel).where(  # 构造按钮查询条件 | Build the button query conditions
-                            MenuModel.permission == button["permission"],  # 匹配权限标识 | Match the permission identifier
-                            MenuModel.parent_id == page_node.id,  # 匹配父页面 ID | Match the parent page ID
-                            MenuModel.is_deleted.is_(False),  # 仅未删除记录 | Only non-deleted records
-                        )  # 查询条件结束 | End of query conditions
-                    )  # 查询执行结束 | End of query execution
-                ).scalar_one_or_none()  # 取回至多一个结果 | Retrieve at most one result
-                if button_existing:  # 已存在则跳过 | Skip when it already exists
-                    skipped += 1  # 已存在计数加一 | Increment the skipped counter
-                    continue  # 处理下一个按钮 | Process the next button
-                db.add(MenuModel(**button, parent_id=page_node.id))  # 新建按钮节点，绑定父页面 ID | Create button node bound to the parent page ID
-                created += 1  # 新建计数加一 | Increment the created counter
-        await db.flush()  # 刷新会话使本轮菜单变更生效 | Flush the session to apply this round of menu changes
+        # 递归同步子页面与嵌套目录 | Recursively sync child pages and nested directories
+        await _sync_menu_children(db, parent, children, counters)
+        created, skipped = counters["created"], counters["skipped"]
+        await db.flush()
 
     return {"created": created, "skipped": skipped}  # 返回新建与跳过计数 | Return the created and skipped counts
 
