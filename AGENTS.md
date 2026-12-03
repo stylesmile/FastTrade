@@ -19,6 +19,24 @@ FastTrade 是一套**前后端分离**的量化交易后台，代码源自 Fasta
 - 后端同时承担 API 与前端产物托管（`backend/dist/` 存在时挂载到 `/`），前端开发期靠 Vite 代理联调。
 - 仓库存在**上游遗留的不一致**，不要盲从：`front-web/.github/workflows/ci.yml` 的 `working-directory` 仍是 `frontend/web`，README 引用的 `docs/DESIGN-SPEC.md`、`docs/PLUGIN_ARCHITECTURE.md` 在本仓库不存在。命令与路径以本文件为准。
 
+### 0.1 策略文件命名规范（强制）
+
+`user_data/strategies/` 下的策略文件必须按所属市场使用统一前缀，文件名与策略 `name` 显示名分开管理：
+
+| 市场 | 文件名前缀 | 示例 | 策略 `name` 显示名 |
+| --- | --- | --- | --- |
+| 期货（CTP / COMEX 黄金等） | `feature_` | `feature_001_gold_ma_trend.py` | `黄金001-双均线趋势`（保持不变） |
+| Web3 币安合约 | `web3_feature_` | `web3_feature_012_xau_aggressive_strategy.py` | `web3_012-XAU激进动量`（保持不变） |
+| A 股 | `a_share_` | `a_share_001_ma_trend.py` | `A-share-001 均线趋势`（保持不变） |
+| 无市场前缀（历史遗留如 `001`~`032`） | 保持现状 | `010_btc_grid_trend_futures_strategy.py` | 由各文件自行定义 |
+
+要点：
+
+- **只改文件名前缀，不改策略 `name` 属性**：CLI `--strategy`、API 按 `name` 匹配，改动会破坏既有调用方；测试与文档中的 `--strategy "web3_012-XAU激进动量"` 等引用必须保持原样。
+- 前缀遵循 snake_case；编号用三位数字（如 `001`、`101`），后接品种/策略描述。
+- 以 `_` 开头的公共模块（如 `_grid_trend_common.py`、`_aggressive_base.py`）属于共享基类/工具，不加市场前缀。
+- 重命名时必须同步更新：引用该文件名的测试（如 `backend/tests/test_gold_*`）、文档中的 `.py` 文件名表格，不得遗漏。
+
 ---
 
 ## 1. 提交规范（Commit）

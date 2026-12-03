@@ -1,4 +1,4 @@
-"""黄金激进版策略（futures_101~104）发现与回测测试。
+"""黄金激进版策略（feature_101~104）发现与回测测试。
 
 验证 4 个激进版能被策略发现器识别、能在 7 年黄金数据上跑通，
 且激进版的性能特征与文档记录一致（101/102 正收益、103/104 高回撤）。
@@ -13,10 +13,10 @@ from app.modules.quant.strategy.loader import load_strategies
 
 DATA = PROJECT_ROOT / "user_data/data/binance/futures/GC00Y_1d.csv"
 AGGRESSIVE = [
-    "futures_101_gold_ma_aggressive.py",
-    "futures_102_gold_breakout_aggressive.py",
-    "futures_103_gold_rsi_aggressive.py",
-    "futures_104_gold_macd_aggressive.py",
+    "feature_101_gold_ma_aggressive.py",
+    "feature_102_gold_breakout_aggressive.py",
+    "feature_103_gold_rsi_aggressive.py",
+    "feature_104_gold_macd_aggressive.py",
 ]
 
 pytestmark = pytest.mark.skipif(not DATA.exists(), reason="黄金历史数据未下载（先运行 quant download-gold）")

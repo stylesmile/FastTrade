@@ -1,7 +1,7 @@
 """黄金期货 4 策略在 7 年数据上的回测冒烟测试。
 
 数据：user_data/data/binance/futures/GC00Y_1d.csv（COMEX 黄金主连日线，约 7 年）。
-验证 4 个 futures_00N 策略都能跑通、产出完整绩效，且风控契约生效。
+验证 4 个 feature_00N 策略都能跑通、产出完整绩效，且风控契约生效。
 """
 
 from pathlib import Path
@@ -13,10 +13,10 @@ from app.modules.quant.backtest.engine import load_candles, run_backtest
 DATA = Path(__file__).resolve().parents[1].parent / "user_data/data/binance/futures/GC00Y_1d.csv"
 pytestmark = pytest.mark.skipif(not DATA.exists(), reason="黄金历史数据未下载（先运行下载器生成 GC00Y_1d.csv）")
 STRATEGIES = [
-    "futures_001_gold_ma_trend.py",
-    "futures_002_gold_breakout.py",
-    "futures_003_gold_rsi_reversion.py",
-    "futures_004_gold_atr_stop.py",
+    "feature_001_gold_ma_trend.py",
+    "feature_002_gold_breakout.py",
+    "feature_003_gold_rsi_reversion.py",
+    "feature_004_gold_atr_stop.py",
 ]
 
 

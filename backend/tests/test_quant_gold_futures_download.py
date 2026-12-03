@@ -3,7 +3,7 @@
 覆盖：
 1. 东方财富 K 线行解析（字段顺序 date,open,close,high,low,volume → 标准 OHLCV）
 2. 非法行容错
-3. 4 个黄金期货策略的自动发现与命名格式 futures_00N_*
+3. 4 个黄金期货策略的自动发现与命名格式 feature_00N_*
 """
 
 from app.modules.quant.data.gold_futures_download import (
@@ -67,12 +67,12 @@ def test_download_gold_cli_registered() -> None:
 
 
 def test_four_gold_strategies_discovered() -> None:
-    """4 个黄金期货策略应以 futures_00N_ 前缀被自动发现。"""
+    """4 个黄金期货策略应以 feature_00N_ 前缀被自动发现。"""
     from app.config.path_conf import QUANT_STRATEGY_DIR
     from app.modules.quant.strategy.loader import load_strategies
 
     infos = load_strategies(QUANT_STRATEGY_DIR)
     # Windows 下 info.file 可能是反斜杠路径，统一替换为正斜杠再匹配
-    gold = [i for i in infos if i.file.replace("\\", "/").startswith("user_data/strategies/futures_00")]
-    assert len(gold) == 4, f"应发现 4 个 futures_00N 策略，实际 {[i.file for i in gold]}"
+    gold = [i for i in infos if i.file.replace("\\", "/").startswith("user_data/strategies/feature_00")]
+    assert len(gold) == 4, f"应发现 4 个 feature_00N 策略，实际 {[i.file for i in gold]}"
     assert all(i.mode == "event" for i in gold), "黄金策略应为事件模式"

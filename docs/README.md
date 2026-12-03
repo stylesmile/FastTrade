@@ -130,8 +130,11 @@ user_data/
 │   ├── futures/                  # 期货导入数据
 │   └── *.csv                     # 导入的本地数据（供页面选择）
 └── strategies/                   # 三市场共用策略目录
-    ├── sma_cross_strategy.py     # 事件模式示例
-    └── rsi_signal_strategy.py    # 信号模式示例
+    ├── 001_sma_cross_strategy.py     # 事件模式示例
+    ├── 002_rsi_signal_strategy.py    # 信号模式示例
+    ├── feature_*.py                  # 期货策略（黄金等）
+    ├── web3_feature_*.py             # Web3 币安合约策略
+    └── a_share_*.py                  # A 股策略
 
 backend/app/modules/
 ├── quant/                        # web3-量化
