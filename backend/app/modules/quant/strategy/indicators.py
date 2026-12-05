@@ -261,3 +261,90 @@ def kdj(high: list[float], low: list[float], close: list[float], period: int = 9
         d_vals[i] = prev_d  # 写入 D | Write D
         j_vals[i] = 3 * prev_k - 2 * prev_d  # J | J
     return k_vals, d_vals, j_vals  # 返回三条序列 | Return three series
+
+
+def _wilder(values: list[float], period: int) -> list[float | None]:
+    """Wilder 平滑（RSI/ADX 共用）：等价于 alpha=1/period 的指数平滑，前置 period-1 位为 None。"""
+    out: list[float | None] = [None] * len(values)
+    if period <= 0 or len(values) < period:
+        return out
+    seed = sum(values[:period]) / period
+    out[period - 1] = seed
+    prev = seed
+    for i in range(period, len(values)):
+        prev = (prev * (period - 1) + values[i]) / period
+        out[i] = prev
+    return out
+
+
+def adx(high: list[float], low: list[float], close: list[float], period: int = 14) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """平均趋向指标 ADX 与 ±DI，三条等长序列，未成熟位为 None。
+
+    ADX 只度量趋势强度（0~100，>25 通常视为有趋势），方向由 +DI/-DI 给出。
+    用于趋势/震荡自适应策略的"市场状态闸门"：ADX 低时切换到均值回归。
+
+    参数 | Parameters:
+        high/low/close: 价格序列 | Price series.
+        period: 回溯周期，默认 14 | Look-back period.
+
+    返回 | Returns:
+        tuple: (ADX, +DI, -DI) 三条序列 | (ADX, +DI, -DI) series.
+    """
+    if period <= 0:
+        raise ValueError("period 必须大于 0")
+    n = min(len(high), len(low), len(close))
+    if n == 0:
+        return [], [], []
+    tr = [0.0] * n
+    plus_dm = [0.0] * n
+    minus_dm = [0.0] * n
+    for i in range(1, n):
+        up = high[i] - high[i - 1]
+        down = low[i - 1] - low[i]
+        plus_dm[i] = up if (up > down and up > 0) else 0.0
+        minus_dm[i] = down if (down > up and down > 0) else 0.0
+        tr[i] = max(high[i] - low[i], abs(high[i] - close[i - 1]), abs(low[i] - close[i - 1]))
+    tr_s = _wilder(tr[1:], period)
+    pdm_s = _wilder(plus_dm[1:], period)
+    mdm_s = _wilder(minus_dm[1:], period)
+    pdi: list[float | None] = [None] * n
+    mdi: list[float | None] = [None] * n
+    dx: list[float | None] = [None] * n
+    for j in range(len(tr_s)):
+        i = j + 1
+        t, p, m = tr_s[j], pdm_s[j], mdm_s[j]
+        if t is None or p is None or m is None or t == 0:
+            continue
+        pdi[i] = 100.0 * p / t
+        mdi[i] = 100.0 * m / t
+        denom = pdi[i] + mdi[i]
+        dx[i] = 100.0 * abs(pdi[i] - mdi[i]) / denom if denom else 0.0
+    adx_s = _wilder([v if v is not None else 0.0 for v in dx[1:]], period)
+    result: list[float | None] = [None] * n
+    for j, val in enumerate(adx_s):
+        result[j + 1] = val
+    return result, pdi, mdi
+
+
+def efficiency_ratio(values: list[float], period: int = 20) -> list[float | None]:
+    """Kaufman 效率系数：方向净位移 / 路径总长度，落在 0~1，前置未成熟位为 None。
+
+    接近 1 表示单边趋势（净位移≈路径长度），接近 0 表示来回震荡。
+    与 ADX 同为市场状态闸门，但对趋势持续性更敏感、滞后更短。
+
+    参数 | Parameters:
+        values: 价格序列 | Price series.
+        period: 回看窗口 | Look-back window.
+
+    返回 | Returns:
+        list[float | None]: 效率系数序列 | Efficiency-ratio series.
+    """
+    if period <= 0:
+        raise ValueError("period 必须大于 0")
+    out: list[float | None] = [None] * len(values)
+    for i in range(period - 1, len(values)):
+        window = values[i - period + 1 : i + 1]
+        direction = abs(window[-1] - window[0])
+        volatility = sum(abs(window[k] - window[k - 1]) for k in range(1, len(window)))
+        out[i] = direction / volatility if volatility > 0 else 0.0
+    return out
