@@ -24,7 +24,7 @@ from collections.abc import Callable  # 导入 Callable 类型 | Import Callable
 from typing import Any  # 导入 Any 类型 | Import Any for generic dict/value typing
 
 from ..strategy.api import Candle  # 导入 Candle K 线类型 | Import Candle candle data type
-from ..strategy.indicators import atr, bollinger, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库（三模式一致）| Import indicator functions
+from ..strategy.indicators import adx, atr, bollinger, efficiency_ratio, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库（三模式一致）| Import indicator functions
 from ..strategy.trading_base import can_add_position, sizing_qty  # 导入共享决策基元 | Import shared trading primitives
 from .base import AccountLedger, OrderRequest  # 导入账本与订单请求 | Import AccountLedger and OrderRequest
 
@@ -369,6 +369,15 @@ class StrategyAPI:
         """KDJ 序列 (K, D, J) | KDJ series."""
         window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
         return kdj([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 KDJ | Call KDJ
+
+    def adx(self, period: int = 14) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """ADX 趋势强度与 ±DI 序列（三模式一致，无未来数据）| ADX series."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return adx([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 ADX | Call ADX
+
+    def efficiency_ratio(self, period: int = 20) -> list[float | None]:
+        """Kaufman 效率系数序列：接近 1 趋势、接近 0 震荡。"""
+        return efficiency_ratio([c.close for c in self.candles[: self._index + 1]], period)  # 调用效率系数 | Call ER
 
     def _validate_ratio(self, ratio: float) -> bool:  # 校验仓位比例 | Validate position ratio
         """校验仓位比例 | Validate position ratio.
