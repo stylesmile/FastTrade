@@ -26,7 +26,7 @@ from typing import Any  # 导入 Any 类型 | Import Any type for loosely-typed 
 
 from ..execution.base import AccountLedger, Fill, OrderRequest  # 导入统一账本/成交/订单请求 | Import the shared ledger, fill and order request
 from ..execution.risk import RiskSettings  # 导入风控配置 | Import risk settings
-from .indicators import atr, bollinger, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库 | Import indicator functions
+from .indicators import adx, atr, bollinger, efficiency_ratio, ema, kdj, macd, rsi, sma, stddev  # 导入扩展指标库 | Import indicator functions
 from .trading_base import can_add_position, normalize_qty_by_step, sizing_qty  # 导入共享决策基元（含 LOT_SIZE 规整 P1）| Import shared primitives incl. lot normalization
 
 
@@ -554,6 +554,15 @@ class TradeAPI:
         """KDJ 序列 (K, D, J)，基于当前可见 K 线 | KDJ series."""
         window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
         return kdj([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 KDJ | Call KDJ
+
+    def adx(self, period: int = 14) -> tuple[list[float | None], list[float | None], list[float | None]]:
+        """ADX 趋势强度与 ±DI 序列（无未来数据），供市场状态判别 | ADX series."""
+        window = self.candles[: self._index + 1]  # 无未来数据 | No look-ahead
+        return adx([c.high for c in window], [c.low for c in window], [c.close for c in window], period)  # 调用 ADX | Call ADX
+
+    def efficiency_ratio(self, period: int = 20) -> list[float | None]:
+        """Kaufman 效率系数序列（无未来数据），接近 1 为趋势、接近 0 为震荡。"""
+        return efficiency_ratio(self._closes(), period)  # 调用效率系数 | Call efficiency ratio
 
     def _last(self, values: list[float | None]) -> float | None:  # 取序列最后一个值 | Take last value of series
         """取序列最后一个有效值 | Take the last value of a series.
