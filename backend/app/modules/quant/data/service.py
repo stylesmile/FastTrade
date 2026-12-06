@@ -29,6 +29,7 @@ ImportUtil.find_models(MappedBase)  # 扫描并注册所有 ORM 模型 | Scan an
 from ..model import QuantDatasetModel  # 导入数据集 ORM 模型（放在模型注册之后）| Import the dataset ORM model (after model registration)
 from ..schema import QuantDataDownloadSchema, QuantDataImportSchema  # 导入下载与导入参数模型 | Import download and import schemas
 from .binance_download import fetch_rows, merge_rows, ms_to_datetime, now_ms  # 导入下载底层函数 | Import low-level download helpers
+from .quality import check_data_quality  # 导入数据质量检查 | Import data-quality check
 
 # CSV 标准列：与 freqtrade OHLCV 约定一致 | Standard CSV columns, consistent with freqtrade's OHLCV convention
 CSV_COLUMNS = ["date", "open", "high", "low", "close", "volume"]  # 六列标准表头 | Six standard column headers
@@ -318,6 +319,7 @@ async def download_binance_data(  # 从币安下载 K 线并落库 | Download ca
         "archive_files": fetched.archive_files,  # 归档文件列表 | Archive file list
         "missing_periods": fetched.missing_periods,  # 缺失时间段 | Missing periods
         "warnings": fetched.warnings,  # 警告信息 | Warnings
+        "data_quality": check_data_quality(merged, interval=interval),  # 数据质量报告（脏数据下载即见）| Data-quality report at download time
     }  # 结果摘要结束 | End of summary
 
 
@@ -567,6 +569,18 @@ def resolve_dataset_csv(file_path: str) -> Path:
     raw = Path(file_path).expanduser()  # 展开 ~ | Expand ~
     path = raw if raw.is_absolute() else PROJECT_ROOT / raw  # 相对路径拼接项目根 | Join project root for relative paths
     resolved = path.resolve()  # 解析为绝对路径 | Resolve to absolute path
+
+    # 与导入侧 _resolve_import_path 一致的白名单校验：只允许数据目录内的文件。
+    # 防止 DB 中被手工写入的绝对路径让图表/回测读取项目内任意文件。
+    for allowed in (QUANT_DATA_DIR, PROJECT_ROOT / "backend" / "data" / "quant"):  # 允许目录 | Allowed dirs
+        try:  # 尝试相对化 | Try relative_to
+            resolved.relative_to(allowed.resolve())  # 命中允许目录 | Within allowed dir
+            break  # 校验通过 | Passed
+        except ValueError:  # 不在该目录 | Not in this dir
+            continue  # 尝试下一个 | Try next
+    else:  # 所有允许目录都未命中 | Outside all allowed dirs
+        raise CustomException(msg=f"数据文件必须位于允许目录内：{QUANT_DATA_DIR}")  # 拒绝 | Reject
+
     if not resolved.is_file():  # 文件不存在 | File doesn't exist
         raise CustomException(msg=f"数据文件不存在：{resolved}")  # 抛业务异常 | Raise a business exception
     return resolved  # 返回绝对路径 | Return the absolute path

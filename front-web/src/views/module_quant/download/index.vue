@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import { extractApiErrorMessage } from "@utils/apiError.ts";
 import QuantDataAPI, {
   QUANT_INTERVALS,
   type QuantDatasetTable,
@@ -246,6 +247,9 @@ const handleDownload = async () => {
     lastResult.value = res?.data ?? null;
     ElMessage.success("下载完成");
     await fetchDatasets();
+  } catch (err: unknown) {
+    // 下载失败必须展示后端原因（如 451/网络错误），不能静默吞掉
+    ElMessage.error(extractApiErrorMessage(err, "下载失败，请稍后重试"));
   } finally {
     downloadLoading.value = false;
   }
@@ -262,6 +266,8 @@ const handleImport = async () => {
     await QuantDataAPI.importCsv(importForm.value);
     ElMessage.success("导入完成");
     await fetchDatasets();
+  } catch (err: unknown) {
+    ElMessage.error(extractApiErrorMessage(err, "导入失败，请检查 CSV 格式"));
   } finally {
     importLoading.value = false;
   }

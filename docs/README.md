@@ -217,6 +217,10 @@ front-web/src/views/
 - [升级与回滚](./deployment/04-升级与回滚.md)
 - [生产加固](./deployment/05-生产加固.md)
 
+### 全链路分析
+
+- [19-下载→回测→模拟盘→实盘 全链路不足分析与优化](./quant/19-全链路不足分析与优化.md) — 四阶段 20 项不足、本轮已优化 3 项、待决策 5 项
+
 ### 对比分析
 
 - [FastTrade vs QuantDinger 对比与差距分析](./对比分析-QuantDinger.md)

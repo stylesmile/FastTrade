@@ -11,6 +11,11 @@ from typing import Any
 from ..strategy.trading_base import interval_to_seconds, parse_bar_time
 
 
+def _attr_getter(obj: Any):
+    """返回绑定到 obj 的属性读取函数，避免闭包捕获循环变量。"""
+    return lambda key, default=None: getattr(obj, key, default)
+
+
 def check_data_quality(candles: list[Any], *, interval: str = "1d") -> dict[str, Any]:
     """检查 K 线序列质量，返回汇总报告。
 
@@ -36,8 +41,17 @@ def check_data_quality(candles: list[Any], *, interval: str = "1d") -> dict[str,
     times_ms: list[int] = []  # 解析后的开盘毫秒（升序）| Parsed open times (ascending)
 
     for c in candles:  # 逐根检查 | Check each bar
+        # 同时兼容 Candle 对象（回测）与 OHLCV 字典（下载/导入），便于链路各阶段复用
+        if isinstance(c, dict):  # 字典形态 | Dict form
+            get = c.get  # type: ignore[assignment]
+        else:  # Candle 对象 | Candle object
+            get = _attr_getter(c)  # 绑定当前对象，避免闭包捕获循环变量 | Bind current object
         try:  # 数值转换容错 | Tolerate conversion errors
-            o, h, low_px, cl, v = float(c.open), float(c.high), float(c.low), float(c.close), float(c.volume)
+            o = float(get("open"))
+            h = float(get("high"))
+            low_px = float(get("low"))
+            cl = float(get("close"))
+            v = float(get("volume"))
         except (TypeError, ValueError):  # 非法数值 | Invalid numeric
             ohlc_bad += 1  # 计为逻辑违规 | Count as violation
             continue  # 跳过 | Skip
@@ -48,7 +62,7 @@ def check_data_quality(candles: list[Any], *, interval: str = "1d") -> dict[str,
             ohlc_bad += 1  # 记录违规 | Record violation
         if v <= 0:  # 零成交 | Zero volume
             zero_volume += 1  # 记录 | Record
-        date_text = str(c.date)  # 时间戳 | Timestamp
+        date_text = str(get("date"))  # 时间戳 | Timestamp
         if date_text in seen:  # 重复时间戳 | Duplicate timestamp
             duplicates += 1  # 记录 | Record
         seen.add(date_text)  # 登记 | Register
