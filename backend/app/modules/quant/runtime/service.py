@@ -56,7 +56,7 @@ ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger re
 
 from ..execution.account_risk import AccountRiskLimits, evaluate_account_risk  # 导入账户级全局风控（审计 M8）| Import account-level risk
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
-from ..execution.consistency import check_paper_consistency  # 导入模拟盘一致性自检（审计 B7）| Import paper consistency check
+from ..execution.consistency import check_paper_consistency, paper_consistency_alert  # 导入模拟盘一致性自检与告警判定（审计 B7）| Import paper consistency check and alert guard
 from ..execution.exchange import fetch_api_restrictions, symbol_rules, validate_trading_permissions  # 导入交易对规则、密钥权限查询与校验 | Import venue rules plus key-permission probe and validator
 from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
@@ -1345,11 +1345,12 @@ async def _run_strategy_tick_impl(
                 ledger_short_qty=float((obj.account or {}).get("short_qty") or 0.0),  # G13：空头也校验 | Check shorts too
                 trades=replay_trades,
             )  # 一致性校验 | Consistency check
-            if not report.consistent:  # 不一致则告警 | Warn on drift
-                logger.error(f"模拟盘账本一致性告警({obj.symbol} id={obj.id})：{report.message}")  # 记录错误 | Log error
+            alert = paper_consistency_alert(report)  # 不一致或窗口截断都要告警 | Alert on drift or truncated window
+            if alert:  # 需要告警 | Alert required
+                logger.error(f"模拟盘账本一致性告警({obj.symbol} id={obj.id})：{alert}")  # 记录错误 | Log error
                 # 写回 last_result 让页面可见（commit 后补写，需再提交一次）| Persist to last_result for UI visibility
                 latest = dict(obj.last_result or {})  # 取现有结果 | Current result
-                latest["error"] = (str(latest.get("error") or "") + "；" if latest.get("error") else "") + report.message  # 追加告警 | Append warning
+                latest["error"] = (str(latest.get("error") or "") + "；" if latest.get("error") else "") + alert  # 追加告警 | Append warning
                 obj.last_result = latest  # 写回 | Write back
                 await db.commit()  # 提交告警 | Commit the warning
         except Exception as exc:  # noqa: BLE001 - 自检异常只告警 | Self-check errors only warn

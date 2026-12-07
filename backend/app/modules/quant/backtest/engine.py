@@ -30,17 +30,15 @@ from .metrics import (  # 导入增强指标、回撤、基准与月度收益 | 
 CSV_COLUMNS = ["date", "open", "high", "low", "close", "volume"]  # CSV 必需的六列：时间/开/高/低/收/量 | Required CSV columns: date/open/high/low/close/volume
 
 
-def load_candles(path: Path) -> list[Candle]:
-    """从标准 OHLCV CSV 读取 K 线 | Load candles from a standard OHLCV CSV file.
+def load_candles_with_meta(path: Path) -> tuple[list[Candle], dict[str, int]]:
+    """读取 K 线并返回去重元数据（向后兼容 load_candles）。
 
     参数 | Args:
         path (Path): CSV 文件路径 | Path to the CSV file.
 
     返回 | Returns:
-        list[Candle]: 按日期升序排列的 K 线列表 | A list of candles sorted by date ascending.
-
-    异常 | Raises:
-        CustomException: 文件不存在、缺列、数值非法或数据为空时抛出 | Raised on missing file, missing columns, invalid numbers or empty data.
+        tuple[list[Candle], dict]: (去重后 K 线, {raw_count, dedup_count})。
+            dedup_count 为去重前的重复行数，供 data_quality 报告使用。
     """
     if not path.is_file():  # 校验文件确实存在，否则抛业务异常 | Check the file exists, else raise a business error
         raise CustomException(msg=f"数据文件不存在：{path}")  # 数据文件不存在 | Data file does not exist
@@ -77,7 +75,26 @@ def load_candles(path: Path) -> list[Candle]:
     duplicates = len(candles) - len(unique)  # 被覆盖的重复行数 | Number of overwritten duplicates
     if duplicates:  # 有重复时告警 | Warn when duplicates were found
         logger.warning(f"回测数据存在 {duplicates} 条形重复时间戳，已按时间戳去重（保留最后一条）")  # 记录告警 | Log a warning
-    return sorted(unique.values(), key=lambda item: item.date)  # 按日期字符串升序返回 | Return sorted by date
+    return sorted(unique.values(), key=lambda item: item.date), {  # 返回 K 线与去重元数据 | Return candles and dedup meta
+        "raw_count": len(candles),  # 去重前行数 | Raw row count
+        "dedup_count": duplicates,  # 被去除的重复行数 | Removed duplicate count
+    }
+
+
+def load_candles(path: Path) -> list[Candle]:
+    """从标准 OHLCV CSV 读取 K 线（去重，兼容旧调用）| Load candles with dedup.
+
+    参数 | Args:
+        path (Path): CSV 文件路径 | Path to the CSV file.
+
+    返回 | Returns:
+        list[Candle]: 按日期升序排列的 K 线列表 | Candles sorted by date ascending.
+
+    异常 | Raises:
+        CustomException: 文件不存在、缺列、数值非法或数据为空时抛出 | Raised on invalid input.
+    """
+    candles, _ = load_candles_with_meta(path)  # 复用同一实现，忽略元数据 | Reuse implementation, drop meta
+    return candles
 
 
 def _last_signal(signals: list[int], index: int) -> int:
@@ -168,6 +185,21 @@ def _infer_mode(strategy_cls: type[Strategy]) -> str:  # 按策略实现推断�
     return "event"  # 歧义或都未重写时优先事件模式 | Prefer event mode when ambiguous or unoverridden
 
 
+def _quality_with_dedup(candles: list[Candle], *, interval: str, dedup_count: int) -> dict[str, Any]:
+    """合并 load_candles 阶段发现的重复行数到数据质量报告。
+
+    candles 已去重，check_data_quality 的 duplicate_timestamps 恒为 0，
+    需把载入阶段被去掉的重复行数补回，避免报告失真。
+    """
+    quality = check_data_quality(candles, interval=interval)  # 检查已去重数据 | Check deduped data
+    extra = max(0, int(dedup_count))  # 载入阶段去重数 | Rows removed at load time
+    if extra:  # 有去重才修正 | Correct only when deduped
+        quality["duplicate_timestamps"] = int(quality.get("duplicate_timestamps") or 0) + extra  # 补回重复数 | Restore duplicate count
+        quality["issue_count"] = int(quality.get("issue_count") or 0) + extra  # 计入问题总数 | Add to issue count
+        quality["clean"] = False  # 有重复即不洁 | Not clean
+    return quality
+
+
 def run_backtest(
     candles: list[Candle],
     strategy_cls: type[Strategy],
@@ -185,6 +217,7 @@ def run_backtest(
     lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整（兼容历史）| Lot-size step; 0 disables
     lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
     final_fill_basis: str = "close",  # 末根未成交订单处理：close-按收盘撮合，skip-直接放弃 | Final-bar handling: close or skip
+    dedup_count: int = 0,  # 载入阶段去重掉的重复行数（用于修正 data_quality 报告）| Rows removed at load time
     now: datetime | None = None,  # 收盘判定的参考时刻；None 取当前 UTC，测试可注入固定值 | Reference instant for closure checks; injectable for deterministic tests
 ) -> dict[str, Any]:
     """执行回测并返回结果摘要 | Run a backtest and return a result summary.
@@ -410,7 +443,7 @@ def run_backtest(
         "candle_count": len(candles),  # K 线总数 | Total number of candles
         "warmup_candles": warmup,  # 预热根数 | Number of warmup candles
         "dropped_unclosed": dropped_unclosed,  # 被丢弃的未收盘根数 | Dropped unclosed bars
-        "data_quality": check_data_quality(candles, interval=interval),  # 数据质量报告（脏数据可见）| Data-quality report
+        "data_quality": _quality_with_dedup(candles, interval=interval, dedup_count=dedup_count),  # 数据质量报告（含载入阶段去重数）| Data-quality report with dedup meta
         "fill_basis": "next_open",  # 常规成交口径：下一根开盘 | Regular fill basis: next open
         "final_fill_basis": final_fill_basis,  # 末根口径：close/skip | Final-bar basis
         "funding_rate": funding_rate,  # 本次资金费率（P4），便于审计 | Funding rate for auditability

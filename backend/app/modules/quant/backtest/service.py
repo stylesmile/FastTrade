@@ -10,11 +10,38 @@ from app.core.base_schema import AuthSchema  # 导入认证信息模型，用于
 from app.core.exceptions import CustomException  # 导入业务异常类 | Import the business exception class
 
 from ..data.service import get_dataset, resolve_dataset_csv  # 导入数据集查询与 CSV 路径解析函数 | Import dataset lookup and CSV path resolution helpers
+from ..execution.exchange import symbol_rules  # 导入交易对规则查询（带缓存，与实盘同源）| Import cached venue rules (same source as live)
 from ..model import QuantBacktestModel  # 导入回测记录 ORM 模型 | Import the backtest record ORM model
 from ..schema import QuantBacktestCreateSchema, QuantOptimizeSchema  # 导入回测/优化参数模型 | Import backtest and optimize schemas
 from ..strategy.loader import load_strategy  # 导入策略动态加载函数 | Import the strategy dynamic loader
-from .engine import load_candles, run_backtest  # 导入 K 线加载与回测执行函数 | Import candle loading and backtest execution functions
+from .engine import load_candles_with_meta, run_backtest  # 导入 K 线加载（带去重元数据）与回测执行函数 | Import candle loading with dedup meta and backtest runner
 from .optimizer import optimize_parameters  # 导入参数寻优函数 | Import parameter optimizer
+
+
+def backtest_venue_kwargs(rules: dict) -> dict[str, float]:
+    """把 symbol_rules 结果映射为 run_backtest 的过滤器实参。
+
+    缺少/非法的字段一律退化为 0（无约束），保证规则查询失败时回测不中断。
+    回测注入与实盘同源的 MIN_NOTIONAL / LOT_SIZE，避免实盘会拒的碎单在回测中成交。
+
+    参数:
+        rules: symbol_rules() 返回的规则字典 | Symbol rule dict.
+
+    返回:
+        dict: min_notional / lot_step / lot_min_qty 三个 float 实参 | Backtest kwargs.
+    """
+    def _num(key: str) -> float:
+        """安全转 float，非法值取 0。"""
+        try:
+            return float((rules or {}).get(key) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return {
+        "min_notional": _num("min_notional"),
+        "lot_step": _num("step_size"),
+        "lot_min_qty": _num("min_qty"),
+    }
 
 
 def _naive_utc() -> datetime:
@@ -101,7 +128,9 @@ async def create_backtests(
 
         try:  # 单个数据集的回测过程，失败不中断整体 | Backtest a single dataset; failure does not abort the whole batch
             csv_path = resolve_dataset_csv(dataset.file_path)  # 解析数据集相对路径为绝对 CSV 路径 | Resolve the dataset's relative path to an absolute CSV path
-            candles = await asyncio.to_thread(load_candles, csv_path)  # 在线程中加载 K 线，避免阻塞事件循环 | Load candles in a thread to avoid blocking the event loop
+            candles, dedup_meta = await asyncio.to_thread(load_candles_with_meta, csv_path)  # 在线程中加载 K 线并取去重元数据 | Load candles with dedup meta in a thread
+            # 注入与实盘同源的交易所过滤规则（带缓存；失败退化为无约束，不中断）
+            venue = backtest_venue_kwargs(await symbol_rules(dataset.symbol))
             result = await asyncio.to_thread(  # 在线程中执行回测 | Run the backtest in a thread
                 run_backtest,  # 回测函数 | Backtest function
                 candles,  # K 线序列 | Candle series
@@ -116,6 +145,8 @@ async def create_backtests(
                 allow_short=market == "futures",  # 仅合约允许做空 | Only futures markets allow shorting
                 leverage=leverage,  # 杠杆倍数（合约生效，现货 1 倍）| Leverage (applies to futures, 1x on spot)
                 final_fill_basis=getattr(params, "final_fill_basis", "close"),  # 末根口径（可对齐实盘 skip）| Final-bar basis
+                **venue,  # 交易所过滤规则：min_notional/lot_step/lot_min_qty | Venue filters
+                dedup_count=dedup_meta.get("dedup_count", 0),  # 载入阶段去重数，修正质量报告 | Dedup count for quality report
             )  # 回测执行结束 | End of backtest call
         except Exception as exc:  # noqa: BLE001 - 任何失败都要落库，便于页面排查 | Any failure must be persisted for UI diagnosis
             obj.status = 2  # 标记失败 | Mark as failed
@@ -194,7 +225,7 @@ async def optimize_strategy(params: QuantOptimizeSchema, db: AsyncSession) -> li
     """
     dataset = await get_dataset(db, params.dataset_id)  # 查询数据集 | Fetch dataset
     csv_path = resolve_dataset_csv(dataset.file_path)  # 解析 CSV 路径 | Resolve CSV path
-    candles = await asyncio.to_thread(load_candles, csv_path)  # 加载 K 线 | Load candles
+    candles, _ = await asyncio.to_thread(load_candles_with_meta, csv_path)  # 加载 K 线 | Load candles
     info = load_strategy(params.strategy_name)  # 加载策略类（缺 param_space 会由 optimizer 报错）| Load strategy class
 
     results = await asyncio.to_thread(  # CPU 密集寻优放线程 | Run optimizer in a thread

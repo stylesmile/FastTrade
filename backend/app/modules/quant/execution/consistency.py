@@ -106,6 +106,25 @@ def check_ledger_consistency(
     )
 
 
+def paper_consistency_alert(report: LedgerConsistencyReport) -> str | None:
+    """根据一致性报告决定是否需要告警。
+
+    窗口被 1000 条上限截断时 replay_complete=False，此时即使 ``consistent=True``
+    也不能静默通过（否则流水超上限后自检形同虚设）。
+
+    参数:
+        report: check_paper_consistency 的报告 | Consistency report.
+
+    返回:
+        str | None: 需要告警时返回文案，否则 None。
+    """
+    if not report.consistent:  # 明确不一致 | Explicit mismatch
+        return report.message or "模拟盘账本与成交流水不一致"
+    if not report.replay_complete:  # 窗口不完整 | Truncated replay window
+        return "模拟盘一致性自检窗口不完整（成交流水可能被截断），本次结果不可信"
+    return None  # 一致且完整 | Consistent and complete
+
+
 def check_paper_consistency(
     *,
     ledger_long_qty: float,
