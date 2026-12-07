@@ -213,7 +213,8 @@ def run_backtest(
     allow_short: bool = True,
     leverage: float = 1.0,  # 杠杆倍数，1 表示现货全额，>1 表示合约保证金交易 | Leverage; 1 is spot, >1 is margin
     min_notional: float = 0.0,  # 交易所最小名义金额，0 表示不约束 | Exchange minimum notional, 0 disables the check
-    funding_rate: float = 0.0,  # 每根 K 线结算的资金费率（P4），0 表示不结算；正多头付、负空头付 | Per-bar funding rate
+    funding_rate: float = 0.0,  # 资金费率（P4），0 表示不结算；正多头付、负空头付 | Funding rate; 0 disables
+    funding_interval_hours: float = 0.0,  # 结算周期小时：0=旧行为每根结算，>0=按K线时间戳距上次满N小时结算（实盘8h）| Funding interval hours; 0=legacy per-bar
     lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整（兼容历史）| Lot-size step; 0 disables
     lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
     final_fill_basis: str = "close",  # 末根未成交订单处理：close-按收盘撮合，skip-直接放弃 | Final-bar handling: close or skip
@@ -337,6 +338,10 @@ def run_backtest(
             f"可能产生 0 笔成交；建议传 mode='{inferred_mode}' 或省略该参数"  # 给出建议 | Suggest the fix
         )  # 告警结束 | End of warning
 
+    # 资金费结算时点：按 K 线时间戳距上次结算满 N 小时判定，与实盘 funding_settlement_due 同语义
+    # （而非按 index 取模，后者依赖数据集起点且对日线失真）。interval<=0 保持旧行为每根结算。
+    funding_due = True  # 首根允许结算 | First bar is due
+    last_funding_dt = None  # 上次结算时间 | Last settlement time
     try:  # 包裹策略执行，统一转换异常 | Wrap strategy execution to normalize exceptions
         for index in range(len(candles)):  # 逐根 K 线推进（事件驱动主循环）| Advance candle by candle (main event-driven loop)
             api.set_index(index)  # 告诉 API 当前处理到第几根（决定成交可见范围）| Tell the API the current index (controls execution visibility)
@@ -346,10 +351,24 @@ def run_backtest(
             # Risk runs before signals: update trailing extremes with this bar's range, then evaluate stops.
             candle = candles[index]  # 当前 K 线 | Current candle
             # 资金费结算（P4）：与模拟盘/实盘同口径，按当前持仓与费率扣减现金。
-            # 每根 K 线结算一次；调用方若只想在结算时点收费，可仅在对应 bar 传非零 rate
-            # （此处的 rate 为常量入参，0 时完全无副作用）。
-            if funding_rate:  # 有资金费率才结算 | Settle only when a rate is supplied
-                api.ledger.apply_funding(price=candle.close, rate=funding_rate)  # 结算资金费 | Settle funding
+            # funding_interval_hours>0 时按时间戳距上次满 N 小时才结算（实盘 8h 周期）；
+            # =0 时保持旧行为每根结算，兼容历史。
+            if funding_rate:  # 有资金费率才考虑结算 | Settle only when a rate is supplied
+                if funding_interval_hours > 0:  # 按周期结算 | Periodic settlement
+                    bar_dt = parse_bar_time(str(candle.date))  # 当前 K 线时间 | Current bar time
+                    if bar_dt is not None:  # 时间可解析 | Parseable
+                        if last_funding_dt is None:  # 首次结算 | First settlement
+                            funding_due = True  # 到期 | Due
+                        else:  # 距上次是否满周期 | Check elapsed
+                            funding_due = (bar_dt - last_funding_dt).total_seconds() >= max(1.0, float(funding_interval_hours)) * 3600
+                        if funding_due:  # 到期结算 | Settle on due
+                            last_funding_dt = bar_dt  # 记录结算时点 | Record settlement time
+                    else:  # 时间不可解析时回退为每根结算 | Fallback to per-bar when time unparseable
+                        funding_due = True  # 到期 | Due
+                else:  # 旧行为：每根结算 | Legacy: every bar
+                    funding_due = True  # 到期 | Due
+                if funding_due:  # 本次到期 | Due this bar
+                    api.ledger.apply_funding(price=candle.close, rate=funding_rate)  # 结算资金费 | Settle funding
             api.mark(candle.close, candle.low, candle.high)  # 更新持仓期极值与净值峰值 | Update holding extremes and the equity peak
             for risk_order, risk_price in api.risk_orders(candle.open, candle.low, candle.high):  # 遍历触发的强平单 | Iterate triggered forced exits
                 api.execute_now(risk_order, risk_price)  # 当根立即撮合（含跳空处理）| Fill immediately on this bar (gap-adjusted)
@@ -447,6 +466,7 @@ def run_backtest(
         "fill_basis": "next_open",  # 常规成交口径：下一根开盘 | Regular fill basis: next open
         "final_fill_basis": final_fill_basis,  # 末根口径：close/skip | Final-bar basis
         "funding_rate": funding_rate,  # 本次资金费率（P4），便于审计 | Funding rate for auditability
+        "funding_interval_hours": funding_interval_hours,  # 资金费结算周期（0=每根，8=实盘口径）| Funding interval hours
         "total_funding": round(api.ledger.total_funding, 6),  # 累计资金费净支出（P4）| Cumulative funding paid
         "min_notional": api.min_notional,  # 生效的最小名义金额 | Effective minimum notional
         "slippage_assumption": slippage,  # 本次使用的滑点假设，便于审计乐观程度 | Slippage assumption for auditability

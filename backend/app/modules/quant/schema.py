@@ -220,6 +220,8 @@ class QuantBacktestCreateSchema(BaseModel):
         default="close",
         description="末根信号成交口径：close-按末根收盘撮合（历史默认），skip-放弃（与实盘'必须有下一根开盘才成交'对齐）",
     )  # 末根成交口径 | Final-bar fill basis
+    funding_rate: float = Field(default=0.0, description="资金费率，0=不结算；正多头付/负空头付。设置后按 funding_interval_hours 时点结算")  # 资金费率 | Funding rate
+    funding_interval_hours: float = Field(default=8.0, gt=0, description="资金费结算周期小时，默认8（币安常见）；费率非0时生效")  # 资金费周期 | Funding interval
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
 
     @model_validator(mode="after")  # 模型级校验器，在所有字段校验之后运行 | Model-level validator, runs after all field validators
@@ -294,6 +296,7 @@ class QuantLiveStrategyCreateSchema(QuantIntervalValidatorMixin):
     allow_short: bool = Field(default=True, description="是否允许做空，实盘现货建议 False")  # 是否允许做空 | Whether shorting is allowed
     api_key: str | None = Field(default=None, description="币安 API Key（仅实盘真实下单需要，加密存储）")  # API Key（加密存储）| Encrypted API key
     api_secret: str | None = Field(default=None, description="币安 API Secret（仅实盘真实下单需要，加密存储）")  # API Secret（加密存储）| Encrypted API secret
+    key_id: int | None = Field(default=None, description="从密钥表选择的密钥ID：传入后复制该密钥密文到实例，与表单明文 api_key/api_secret 二选一")  # 密钥表ID | Key table id
     description: str | None = Field(default=None, description="备注")  # 备注 | Description
     maintenance_margin_rate: float = Field(
         default=0.005,

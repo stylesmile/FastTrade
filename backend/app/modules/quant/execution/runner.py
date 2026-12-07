@@ -30,6 +30,7 @@ from app.core.logger import logger  # 导入日志器（风控异常记录）| I
 from ..strategy.api import Candle, Strategy  # 导入 K 线与策略类型 | Import Candle and Strategy types
 from ..strategy.loader import load_strategy  # 导入策略加载器 | Import strategy loader
 from ..strategy.trading_base import bar_is_closed, sizing_qty  # 导入周期换算/收盘判定/数量换算 | Import interval, closure and sizing helpers
+from .allocation import allocate_shared_balances  # 导入共享账户实例级分配 | Import shared-account allocation
 from .api import StrategyAPI  # 导入统一策略交易接口 | Import unified StrategyAPI
 from .base import AccountLedger, Fill, OrderRequest, RunMode  # 导入账本/成交/订单请求/运行模式 | Import ledger, fill, order request, run mode
 from .consistency import check_ledger_consistency  # 导入账本一致性自检（审计 M2/P4）| Import the ledger consistency check
@@ -973,6 +974,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         min_interval: float = 0.0,  # 两次对账的最小间隔秒数（节流）| Minimum seconds between reconciliations
         force: bool = False,  # 忽略节流强制执行 | Ignore the throttle
         client_id_tag: str = "",  # 实例标签（G5）：按 clientOrderId 前缀过滤本实例流水 | Instance tag for trade filtering
+        account_share: float = 1.0,  # 共享账户资金权重（L3）：<1 时现金按份额分配、持仓用本实例复算值 | Shared-account funding share
     ) -> dict[str, Any]:  # 返回结构化对账摘要 | Return a structured reconciliation summary
         """用交易所真实余额、成交明细与挂单校正本地账本 | Correct the ledger from real balances, fills and open orders.
 
@@ -1069,6 +1071,14 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         # 2) Balance correction: cash and long; spot has no shorts, so any leftover must be cleared.
         cash = float(balances.get(quote_asset) or 0.0) if quote_asset in balances else None  # 计价资产余额 | Quote balance
         long_qty = float(balances.get(base_asset) or 0.0) if base_asset in balances else None  # 基础资产余额 | Base balance
+        if account_share < 1.0:  # 共享账户（L3）：现金按资金份额分配、持仓用本实例复算值 | Shared account allocation
+            share = max(0.0, min(1.0, float(account_share)))  # 份额夹紧 | Clamp share
+            own_qty = float(replay.get("long_qty") or 0.0) if replay else 0.0  # 本实例成交复算持仓 | Own replayed qty
+            allocated = allocate_shared_balances(  # 分配为实例级口径 | Allocate to instance level
+                account_cash=cash or 0.0, my_replay_qty=own_qty, share=share, price=price,
+            )
+            cash = allocated["cash"]  # 按份额的现金 | Share-based cash
+            long_qty = allocated["long_qty"]  # 本实例归属持仓 | Own position, not full account
         adjustments = self.ledger.reconcile(  # 一次性写入账本 | Apply to the ledger in one pass
             cash=cash,  # 真实现金 | Real cash
             long_qty=long_qty,  # 真实多头 | Real long position
@@ -1103,6 +1113,9 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             logger.warning(f"挂单查询失败({resolved})：{exc}")  # 记录告警 | Log a warning
 
         summary = reconcile_summary(adjustments, replay, cancelled)  # 合并摘要 | Merge the summary
+        # L3：暴露账户全量基础资产持仓，供共享账户归属守卫比较"分配和 vs 账户真实" |
+        # Expose the full-account base balance for the shared-account ownership guard.
+        summary["account_long_qty"] = float(balances.get(base_asset) or 0.0) if base_asset in balances else 0.0
         if summary["changed"]:  # 有变化时输出一条可审计日志 | Log one auditable line when something changed
             logger.info(f"实盘对账({resolved})：{summary}")  # 记录摘要 | Log the summary
         return summary  # 返回摘要 | Return the summary

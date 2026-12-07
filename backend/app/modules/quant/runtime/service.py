@@ -363,6 +363,68 @@ def to_out(obj: QuantLiveStrategyModel) -> QuantLiveStrategyOutSchema:
     return data  # 返回脱敏后的响应对象 | Return the sanitized response object
 
 
+def resolve_instance_credentials(
+    *,
+    key_id: int | None,
+    api_key: str | None,
+    api_secret: str | None,
+    lookup,
+    mode: str,
+) -> dict[str, str | None]:
+    """决定实例使用的密钥密文（双表打通，无数据库迁移）。
+
+    传 key_id 时从密钥表按 (id, mode→env) 取一行，把其密文原样复制给实例
+    （密钥表与实例表均用 CryptoUtil 加密，_build_executor 解密路径不变）；
+    未传 key_id 时沿用表单明文，由调用方加密。
+
+    参数:
+        key_id: 密钥表 ID；None 表示使用表单明文 | Key table id or None.
+        api_key/api_secret: 表单明文 | Plaintext form credentials.
+        lookup: (key_id, mode) -> 密钥行对象 的查询函数 | Lookup callable.
+        mode: paper/live，用于 env 匹配 | Instance mode.
+
+    返回:
+        dict: api_key/api_secret 的密文（供直接写入实例字段）。
+
+    异常:
+        CustomException: key_id 与明文同时给出、密钥不完整或不存在时抛出。
+    """
+    has_plain = bool(api_key or api_secret)  # 表单是否给了明文 | Plaintext supplied
+    if key_id is not None:  # 从密钥表选 | Pick from key table
+        if has_plain:  # 互斥 | Mutually exclusive
+            raise CustomException(msg="key_id 与表单明文 api_key/api_secret 二选一，不能同时提供")
+        key = lookup(key_id, mode)  # 查询（含 env 强校验，由 lookup 实现）| Lookup with env guard
+        if not getattr(key, "api_key", None) or not getattr(key, "api_secret", None):  # 不完整 | Incomplete
+            raise CustomException(msg=f"密钥 #{key_id} 未配置完整 API Key/Secret")
+        return {"api_key": key.api_key, "api_secret": key.api_secret}  # 复用密文 | Reuse ciphertext
+    return {"api_key": api_key, "api_secret": api_secret}  # 明文交给调用方加密 | Plaintext for caller
+
+
+async def _lookup_instance_key(db: AsyncSession, key_id: int, mode: str):
+    """按 (key_id, mode→env) 从密钥表取一行，含 env 强校验。
+
+    复用 quant_account 的模型定义（同库同表），避免跨模块循环依赖。
+    """
+    from app.modules.quant_account.model import QuantExchangeKeyModel  # 延迟导入避免循环 | Lazy import
+
+    env = "live" if mode == "live" else "paper"  # 模式映射环境 | Mode to env
+    obj = (
+        await db.execute(
+            select(QuantExchangeKeyModel).where(
+                QuantExchangeKeyModel.id == key_id,
+                QuantExchangeKeyModel.market == "web3",
+                QuantExchangeKeyModel.status == 1,
+            )
+        )
+    ).scalar_one_or_none()
+    if obj is None or not obj.api_key or not obj.api_secret:  # 不存在或密钥不全 | Missing or incomplete
+        raise CustomException(msg=f"密钥 #{key_id} 不存在或未配置完整 API Key/Secret")
+    key_env = (obj.extra_config or {}).get("env") or obj.env  # 兼容旧约定 | Legacy env hint
+    if key_env != env:  # env 不一致严禁跨环境使用 | Refuse env mismatch
+        raise CustomException(msg=f"密钥 #{key_id} 的 env={key_env} 与实例模式 {mode} 不一致")
+    return obj
+
+
 async def create_live_strategy(
     params: QuantLiveStrategyCreateSchema,
     *,
@@ -406,13 +468,26 @@ async def create_live_strategy(
             raise CustomException(msg=f"已存在同名{params.mode}实例「{params.name}」，请换一个名称")  # 拒绝 | Reject
 
     symbol = params.symbol.replace("/", "").replace("_", "").upper()  # 规范化交易对：去分隔符并转大写 | Normalize symbol: strip separators, uppercase
+    # 密钥来源：key_id（密钥表密文）或表单明文二选一（双表打通，无迁移）
+    # 注意：此处在 async 函数内，不能用 asyncio.run；先 await 查询再传入同步 helper
+    from_key_table = getattr(params, "key_id", None) is not None  # 是否来自密钥表 | From key table
+    source_key = await _lookup_instance_key(db, params.key_id, params.mode) if from_key_table else None  # 查询密钥表 | Lookup
+    creds = resolve_instance_credentials(
+        key_id=params.key_id,  # 密钥表 ID | Key table id
+        api_key=params.api_key, api_secret=params.api_secret,  # 表单明文 | Form plaintext
+        lookup=lambda kid, mode: source_key,  # 已查好的密钥行 | Pre-fetched key row
+        mode=params.mode,
+    )
+    # key_id 分支的 creds 是密文；明文探测需解密 | Decrypt for permission probe
+    probe_key = CryptoUtil.decrypt(creds["api_key"]) if from_key_table and creds["api_key"] else creds["api_key"]
+    probe_secret = CryptoUtil.decrypt(creds["api_secret"]) if from_key_table and creds["api_secret"] else creds["api_secret"]
     # 创建即真实下单的实例必须校验密钥（审计 M22）：live 且 dry_run=False 时，
     # 若密钥含提现权限或未开启现货交易，后续每根 bar 都会失败，不如在创建时直接拒绝。
     # An instance created for real trading must validate its key (audit M22): a key with
     # withdrawal enabled or without spot trading would fail every bar, so reject it up front.
-    if params.mode == "live" and not params.dry_run and params.api_key and params.api_secret:  # 真实下单且有密钥 | Real trading with a key
+    if params.mode == "live" and not params.dry_run and probe_key and probe_secret:  # 真实下单且有密钥 | Real trading with a key
         try:  # 探测失败不阻断创建（网络问题不应阻塞用户）| Probe failure must not block creation
-            restrictions = await asyncio.to_thread(fetch_api_restrictions, params.api_key, params.api_secret)  # 查询权限 | Fetch restrictions
+            restrictions = await asyncio.to_thread(fetch_api_restrictions, probe_key, probe_secret)  # 查询权限 | Fetch restrictions
             ok, reason = validate_trading_permissions(restrictions)  # 校验权限组合 | Validate permissions
             if not ok:  # 不安全 | Unsafe
                 raise CustomException(msg=reason)  # 拒绝创建 | Reject creation
@@ -431,6 +506,10 @@ async def create_live_strategy(
     )  # 按初始资金/费率/滑点/杠杆建账户账本 | Build ledger from cash, fee, slippage and leverage
     # 账户级风控限额写入初始快照（L6）：从快照读取，无需 DB 迁移
     _account_snapshot = ledger.snapshot()  # 初始账本快照 | Initial ledger snapshot
+    # 实例字段落库值：key_id 分支复用密钥表密文；明文分支在此加密 | Persist cipher: reuse key-table cipher or encrypt plaintext
+    api_key_cipher = creds["api_key"] if from_key_table else (CryptoUtil.encrypt(creds["api_key"]) if creds["api_key"] else None)
+    api_secret_cipher = creds["api_secret"] if from_key_table else (CryptoUtil.encrypt(creds["api_secret"]) if creds["api_secret"] else None)
+    _account_snapshot["key_source"] = f"key_id:{params.key_id}" if from_key_table else "plaintext"  # 记录密钥来源便于审计 | Audit key source
     _account_snapshot.update(  # 写入风控限额 | Persist risk limits
         max_daily_loss=float(getattr(params, "max_daily_loss", 0.0) or 0.0),  # 日亏损上限 | Daily loss cap
         max_position_notional=float(getattr(params, "max_position_notional", 0.0) or 0.0),  # 持仓上限 | Position cap
@@ -454,8 +533,8 @@ async def create_live_strategy(
         allow_short=params.allow_short,  # 是否允许做空 | Whether shorting is allowed
         status=0,  # 初始状态：0 表示停止 | Initial status: 0 means stopped
         account=_account_snapshot,  # 账户初始快照（含风控限额 L6）| Initial account snapshot with risk limits
-        api_key=CryptoUtil.encrypt(params.api_key) if params.api_key else None,  # 加密 API Key，空则存 None | Encrypt API key or None
-        api_secret=CryptoUtil.encrypt(params.api_secret) if params.api_secret else None,  # 加密 API Secret，空则存 None | Encrypt API secret or None
+        api_key=api_key_cipher,  # 加密 API Key（或密钥表密文），空则 None | Encrypted key or key-table ciphertext
+        api_secret=api_secret_cipher,  # 加密 API Secret（或密钥表密文）| Encrypted secret or key-table ciphertext
         description=params.description,  # 描述信息 | Description
         created_id=_user_id(auth),  # 创建人（审计）| Creator id (audit)
     )
@@ -830,6 +909,40 @@ async def _sum_sibling_positions(db: AsyncSession, obj: QuantLiveStrategyModel) 
         return 0.0
 
 
+async def _compute_account_share(db: AsyncSession, obj: QuantLiveStrategyModel) -> float:
+    """计算本实例在共享账户中的资金权重（L3）。
+
+    用解密后的 API Key 指纹识别"同一账户"，只把同账户、同标的、运行中的
+    兄弟实例初始资金计入分母。无兄弟时返回 1.0（单实例，兼容旧口径）。
+    """
+    try:  # 查询失败保守返回 1.0（按旧口径全量，避免误分配）
+        rows = await db.execute(
+            select(QuantLiveStrategyModel).where(
+                QuantLiveStrategyModel.mode == obj.mode,
+                QuantLiveStrategyModel.symbol == obj.symbol,
+                QuantLiveStrategyModel.status == 1,
+                QuantLiveStrategyModel.is_deleted.is_(False),
+                QuantLiveStrategyModel.id != obj.id,
+            )
+        )
+        my_key = CryptoUtil.decrypt(obj.api_key) if obj.api_key else ""  # 本实例密钥 | Own key
+        my_fp = hashlib.sha256(my_key.encode()).hexdigest() if my_key else ""  # 指纹 | Fingerprint
+        sibling_cashes: list[float] = []  # 兄弟资金 | Sibling cash
+        for sibling in rows.scalars().all():  # 遍历兄弟 | Iterate siblings
+            sib_key = CryptoUtil.decrypt(sibling.api_key) if sibling.api_key else ""  # 兄弟密钥 | Sibling key
+            sib_fp = hashlib.sha256(sib_key.encode()).hexdigest() if sib_key else ""  # 兄弟指纹 | Sibling fp
+            if not my_fp or sib_fp != my_fp:  # 不同账户跳过 | Skip different accounts
+                continue
+            sibling_cashes.append(float(getattr(sibling, "initial_cash", 0.0) or 0.0))  # 初始资金 | Initial cash
+        if not my_fp or not sibling_cashes:  # 无同账户兄弟 | No sibling on same account
+            return 1.0  # 单实例 | Single instance
+        from ..execution.allocation import compute_account_share  # 延迟导入 | Lazy import
+
+        return compute_account_share(float(getattr(obj, "initial_cash", 0.0) or 0.0), sibling_cashes)  # 权重 | Share
+    except Exception:  # noqa: BLE001 - 降级为单实例口径 | Degrade to single-instance
+        return 1.0
+
+
 async def reset_risk_state(strategy_id: int, *, db: AsyncSession) -> dict[str, Any]:
     """解除实例的回撤熔断/强平标志（审计 M7）。
 
@@ -1144,9 +1257,11 @@ async def _run_strategy_tick_impl(
         last_price = float((obj.last_result or {}).get("price") or 0.0)  # 上次 tick 价格，用于持仓成本兜底 | Last tick price for cost fallback
         # 对账节流 30 秒：1 分钟周期下每根都做一次，同时避免 1m 风控检查触发额外 4 次 REST
         # Throttle to 30s: reconcile once per bar at 1m, avoiding four extra REST calls per 1m risk check.
+        account_share = await _compute_account_share(db, obj)  # L3：共享账户资金权重（单实例=1）| Shared-account share
         summary = executor.sync_from_exchange(
             obj.symbol, price=last_price, min_interval=30.0,
             client_id_tag=client_id_tag,  # G5：按实例标签过滤成交流水 | Filter fills by instance
+            account_share=account_share,  # L3：<1 时按份额分配现金、按本实例流水归属持仓 | Instance-level allocation
         )  # 余额/成交/挂单全量对账 | Full reconciliation
         _LAST_SYNC[obj.id] = float(getattr(executor, "_last_sync", 0.0) or 0.0)  # 回写对账时刻，跨 tick 节流（审计 M14）| Persist the sync instant
         if summary.get("changed"):  # 有变化时记录，便于审计 | Log when something changed
@@ -1178,18 +1293,21 @@ async def _run_strategy_tick_impl(
                 )
             )  # 仅当 siblings>0 才有意义 | Only meaningful when siblings exist
             if siblings > 1e-12 and account_qty > 1e-12:  # 存在同账户其它实例 | Siblings share the account
-                # 本实例对账后 account_qty 是账户全量仓位；其它实例也各自记了全量。
-                # 分配合计 = 本实例快照 + 其它实例快照（L7），与账户真实仓位比较：
-                # 若明显超出说明多实例共享账户双计数，必须拦截开仓防止互相平仓。
-                # Each instance's snapshot holds the full account position when sharing one account;
-                # summing this instance plus siblings exposes the double-counting.
+                # L3 共享账户已按实例分配持仓：本实例 account_qty 是自身归属量，
+                # siblings 是其它实例分配之和。分配合计应 <= 账户真实持仓；
+                # 若超出说明存在重复归属，必须拦截开仓防止互相平仓。
+                # With L3 allocation, account_qty is this instance's own share and siblings
+                # are other instances' shares; sum must not exceed the real account position.
+                full_account_qty = float(summary.get("account_long_qty") or 0.0) if isinstance(summary, dict) else 0.0
+                if full_account_qty <= 0:  # 对账未返回账户全量时保守取分配和 | Fallback: assume sum is full
+                    full_account_qty = account_qty + siblings  # 分配和即视为账户量 | Treat allocation sum as account
                 evaluation = evaluate_ownership(
                     OwnershipSnapshot(
-                        account_qty=account_qty,
-                        allocated_qty=account_qty + siblings,  # 本实例 + 其它实例 | This instance plus siblings
+                        account_qty=full_account_qty,  # 账户真实持仓 | Real account position
+                        allocated_qty=account_qty + siblings,  # 各实例分配之和 | Sum of allocations
                         tolerance=1e-8,
                     ),
-                    block_over_allocation=True,  # 共享账户双计数必须拦截（L7）| Block double-counting
+                    block_over_allocation=True,  # 重复归属必须拦截（L7）| Block double-counting
                 )
             if not is_entry_allowed(evaluation):  # 归属不明 | Ownership unclear
                 entries_blocked = True  # 禁止开仓，平仓照常 | Block entries, allow exits

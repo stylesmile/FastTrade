@@ -185,6 +185,8 @@ export interface QuantLiveStrategyForm {
   allow_short?: boolean;
   api_key?: string | null;
   api_secret?: string | null;
+  /** 从密钥表选择的密钥ID；传入后复制其密文到实例，与表单明文 api_key/api_secret 二选一 */
+  key_id?: number | null;
   description?: string | null;
 }
 

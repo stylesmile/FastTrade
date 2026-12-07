@@ -82,6 +82,12 @@
         </el-form-item>
       </el-form>
       <div v-if="mode === 'live' && !form.dry_run" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+        <el-form-item label="密钥来源">
+          <el-select v-model="form.key_id" clearable placeholder="从密钥表选择（可选）" style="width: 100%">
+            <el-option v-for="k in keyOptions" :key="k.id" :label="k.name" :value="k.id" />
+          </el-select>
+          <span class="text-xs text-gray-400">选择后复用密钥表密文；留空则使用下方明文</span>
+        </el-form-item>
         <el-form-item label="API Key">
           <el-input v-model="form.api_key" type="password" show-password placeholder="仅真实下单需要，加密存储" />
         </el-form-item>
@@ -381,8 +387,24 @@ const form = ref<QuantLiveStrategyForm>({
   dry_run: true,
   api_key: "",
   api_secret: "",
+  key_id: null,
   description: "",
 });
+
+/** 密钥表下拉项（审计 L2）：实盘创建时可复用已登记密钥 */
+interface KeyOption { id: number; name: string }
+const keyOptions = ref<KeyOption[]>([]);
+const fetchKeyOptions = async () => {
+  if (props.mode !== "live") return;
+  try {
+    // 动态导入避免在单测环境（部分 mock @utils）加载账户 API 的整条配置链
+    const { QuantAccountAPI } = await import("@api/module_quant/account.ts");
+    const { data: res } = await QuantAccountAPI.snapshotKeys("live");
+    keyOptions.value = (res?.data ?? []).map((k: { id: number; name: string }) => ({ id: k.id, name: k.name }));
+  } catch {
+    keyOptions.value = [];
+  }
+};
 
 type LiveRow = Record<string, any>;
 
@@ -672,6 +694,7 @@ onMounted(() => {
     }
   });
   void fetchStrategies();
+  void fetchKeyOptions();
   // 运行中的实例净值/最近 tick 需要持续更新（审计 F7）：仅在存在运行中实例时每 10s 刷新，
   // 避免无意义轮询；页面卸载时清理定时器。
   // Running instances need live updates (audit F7): poll every 10s only while something is

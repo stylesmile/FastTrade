@@ -146,6 +146,8 @@ async def create_backtests(
                 leverage=leverage,  # 杠杆倍数（合约生效，现货 1 倍）| Leverage (applies to futures, 1x on spot)
                 final_fill_basis=getattr(params, "final_fill_basis", "close"),  # 末根口径（可对齐实盘 skip）| Final-bar basis
                 **venue,  # 交易所过滤规则：min_notional/lot_step/lot_min_qty | Venue filters
+                funding_rate=params.funding_rate,  # 资金费率（0=不结算）| Funding rate
+                funding_interval_hours=params.funding_interval_hours,  # 结算周期（默认8h，与实盘对齐）| Funding interval
                 dedup_count=dedup_meta.get("dedup_count", 0),  # 载入阶段去重数，修正质量报告 | Dedup count for quality report
             )  # 回测执行结束 | End of backtest call
         except Exception as exc:  # noqa: BLE001 - 任何失败都要落库，便于页面排查 | Any failure must be persisted for UI diagnosis
