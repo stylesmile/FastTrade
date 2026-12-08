@@ -716,6 +716,72 @@ def mark_funding_settled(account: dict, now: datetime | None = None) -> dict:
     return result  # 返回 | Return
 
 
+def default_pretrade_rules() -> list:
+    """L1：按全局配置构造事前风控规则集（0/未配置时不启用，兼容历史）。
+
+    返回:
+        list[RiskRule]: 启用的规则列表 | Enabled pre-trade rules.
+    """
+    from ..execution.rules import ActiveOrderLimitRule, MaxOrderSizeRule
+
+    rules: list = []  # 规则集 | Rule set
+    max_notional = float(getattr(settings, "QUANT_PRETRADE_MAX_ORDER_NOTIONAL", 0.0) or 0.0)
+    if max_notional > 0:  # 启用单笔规模规则 | Enable order-size rule
+        rules.append(MaxOrderSizeRule(max_notional=max_notional))
+    max_active = int(getattr(settings, "QUANT_PRETRADE_MAX_ACTIVE_ORDERS", 0) or 0)
+    if max_active > 0:  # 启用活动委托上限 | Enable active-order rule
+        rules.append(ActiveOrderLimitRule(max_active=max_active))
+    return rules
+
+
+def evaluate_pretrade(ctx, rules: list) -> tuple[bool, str]:
+    """L1：对一笔委托运行事前风控规则集。
+
+    返回:
+        tuple[bool, str]: (是否放行, 拒绝原因) | (allowed, reject reason).
+    """
+    from ..execution.rules import evaluate_rules
+
+    decision = evaluate_rules(rules, ctx)  # 聚合判定 | Aggregate
+    return bool(decision.allowed), decision.reason or ""  # 放行与否 | Allow flag
+
+
+def resolve_max_price_deviation(instance_value: float | None) -> float:
+    """解析价格偏离阈值：实例值优先，未配置则回退全局配置（无 DB 迁移）。
+
+    参数:
+        instance_value: 实例级阈值（未来加字段时用），None/0 表示未配置 | Instance override.
+
+    返回:
+        float: 生效的阈值（>=0，0=关闭）| Effective threshold.
+    """
+    if instance_value is not None and float(instance_value) > 0:  # 实例显式配置 | Explicit instance value
+        return float(instance_value)
+    return max(0.0, float(getattr(settings, "QUANT_MAX_PRICE_DEVIATION", 0.0) or 0.0))  # 回退全局配置 | Global fallback
+
+
+def decide_consistency_block(
+    *,
+    alert: str | None,
+    block_enabled: bool,
+    already_blocked: bool = False,
+) -> bool:
+    """P2：决定是否因一致性问题阻断开仓（灰度开关控制）。
+
+    告警且开关开启，或上一 tick 已持久化阻断标志时返回 True；平仓/止损不受影响
+    （由 entries_blocked 通道统一保证，见 execution/api.py）。
+
+    参数:
+        alert: 本次一致性自检的告警文案，None 表示无告警 | Alert message.
+        block_enabled: 是否启用 fail-closed（配置开关）| Feature flag.
+        already_blocked: 快照中已持久化的阻断标志 | Persisted flag from last tick.
+
+    返回:
+        bool: 是否阻断开仓 | Whether to block entries.
+    """
+    return bool(block_enabled and (alert is not None or already_blocked))
+
+
 def refresh_daily_start_equity(account: dict, current_equity: float, today: str | None = None) -> dict:
     """跨日重置当日起始净值基准（G7 #2）。
 
@@ -1044,7 +1110,8 @@ def _build_executor(
         api_key=api_key,  # 解密后的 API Key | Decrypted API key
         api_secret=api_secret,  # 解密后的 API Secret | Decrypted API secret
         dry_run=bool(obj.dry_run),  # 是否仅模拟下单 | Whether to only simulate orders
-        max_price_deviation=float(getattr(obj, "max_price_deviation", 0.0) or 0.0),  # 开仓偏离保护阈值 | Entry deviation guard
+        max_price_deviation=resolve_max_price_deviation(getattr(obj, "max_price_deviation", None)),  # 开仓偏离保护（实例优先，回退全局配置）| Entry deviation guard
+        pretrade_rules=default_pretrade_rules(),  # L1 事前风控规则集（配置驱动，默认空）| Pre-trade rules
     )
     # 恢复上次对账时刻，使节流跨 tick 生效（审计 M14）| Restore the last sync instant so throttling survives ticks
     executor._last_sync = _LAST_SYNC.get(obj.id, 0.0)
@@ -1250,7 +1317,8 @@ async def _run_strategy_tick_impl(
             logger.warning(f"策略 {obj.strategy_name} 含 sellshort/buycover 分支，但实盘现货不支持做空，这些信号将被拒绝")  # 记录告警 | Log the warning
     # 实盘先与交易所对账：用真实可用余额覆盖虚拟资金，避免按 10000 虚拟本金下真实单
     # Reconcile first in live mode: overwrite virtual cash with the real balance before sizing.
-    entries_blocked = False  # 是否禁止本轮开仓（对账失败时置 True）| Whether entries are blocked this tick
+    # P2：上一 tick 因一致性问题持久化的阻断标志在下一 tick 继续生效（平仓/止损放行）
+    entries_blocked = bool((obj.account or {}).get("consistency_blocked"))  # 一致性阻断标志 | Persisted consistency block
     # 实例短标签（G5）：共享账户时用实例 ID 区分订单归属，对账据此过滤本实例流水
     client_id_tag = f"i{obj.id}"  # 实例标签（如 i7）| Instance tag
     if isinstance(executor, LiveExecutor) and not executor.dry_run:  # 仅真实下单的实盘实例需要对账 | Only real live instances need reconciliation
@@ -1470,7 +1538,16 @@ async def _run_strategy_tick_impl(
                 latest = dict(obj.last_result or {})  # 取现有结果 | Current result
                 latest["error"] = (str(latest.get("error") or "") + "；" if latest.get("error") else "") + alert  # 追加告警 | Append warning
                 obj.last_result = latest  # 写回 | Write back
-                await db.commit()  # 提交告警 | Commit the warning
+                # P2 灰度：开关开启时把阻断标志持久化到账户快照，下一 tick 继续挡开仓（放平仓）
+                block_enabled = bool(getattr(settings, "QUANT_PAPER_CONSISTENCY_BLOCK", False))
+                should_block = decide_consistency_block(alert=alert, block_enabled=block_enabled, already_blocked=False)
+                if should_block:  # 需要阻断 | Block entries
+                    snap = dict(obj.account or {})  # 账户快照 | Account snapshot
+                    snap["consistency_blocked"] = True  # 持久化阻断标志 | Persist block flag
+                    snap["consistency_block_reason"] = alert  # 记录原因 | Record reason
+                    obj.account = snap  # 写回账户快照 | Write back
+                    entries_blocked = True  # 本 tick 也阻断（结果尚未落库，下一 tick 由快照继续挡）| Block this tick too
+                await db.commit()  # 提交告警与阻断标志 | Commit warning and block flag
         except Exception as exc:  # noqa: BLE001 - 自检异常只告警 | Self-check errors only warn
             logger.warning(f"模拟盘一致性自检失败(id={obj.id})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
     return result  # 返回本次 tick 结果 | Return the tick result

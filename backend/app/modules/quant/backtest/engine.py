@@ -219,6 +219,7 @@ def run_backtest(
     lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
     final_fill_basis: str = "skip",  # 末根未成交订单处理：skip-直接放弃（默认，与实盘一致），close-按收盘撮合（历史口径）| Final-bar handling
     dedup_count: int = 0,  # 载入阶段去重掉的重复行数（用于修正 data_quality 报告）| Rows removed at load time
+    strict_quality: bool = True,  # 数据质量门禁：OHLC 结构错误硬拦回测（关闭可复现脏数据结果）| Quality gate
     now: datetime | None = None,  # 收盘判定的参考时刻；None 取当前 UTC，测试可注入固定值 | Reference instant for closure checks; injectable for deterministic tests
 ) -> dict[str, Any]:
     """执行回测并返回结果摘要 | Run a backtest and return a result summary.
@@ -300,6 +301,14 @@ def run_backtest(
         # Leverage is meaningless on a spot dataset and is forced to 1 by the service layer;
         # this guard keeps direct engine callers from mixing the two accounting models.
         leverage = 1.0  # 强制退化为现货口径 | Fall back to the spot basis
+
+    # 数据质量门禁：先算报告并缓存（结果字典复用），OHLC 结构错误直接硬拦
+    quality = _quality_with_dedup(candles, interval=interval, dedup_count=dedup_count)
+    if strict_quality and int(quality.get("ohlc_violations") or 0) > 0:  # 结构性错误 | Structural error
+        raise CustomException(
+            msg=f"数据质量门禁拦截：检测到 {quality['ohlc_violations']} 根 OHLC 逻辑非法 K 线（high<low 或价格非正）；"
+                f"请修复数据集，或显式关闭数据质量门禁后重试"
+        )
 
     api = TradeAPI(  # 创建交易 API，封装撮合与账本 | Create the TradeAPI that encapsulates matching and accounting
         candles,  # K 线序列 | Candle series
@@ -462,7 +471,7 @@ def run_backtest(
         "candle_count": len(candles),  # K 线总数 | Total number of candles
         "warmup_candles": warmup,  # 预热根数 | Number of warmup candles
         "dropped_unclosed": dropped_unclosed,  # 被丢弃的未收盘根数 | Dropped unclosed bars
-        "data_quality": _quality_with_dedup(candles, interval=interval, dedup_count=dedup_count),  # 数据质量报告（含载入阶段去重数）| Data-quality report with dedup meta
+        "data_quality": quality,  # 数据质量报告（含载入阶段去重数，门禁前已计算）| Data-quality report cached before gate
         "fill_basis": "next_open",  # 常规成交口径：下一根开盘 | Regular fill basis: next open
         "final_fill_basis": final_fill_basis,  # 末根口径：close/skip | Final-bar basis
         "funding_rate": funding_rate,  # 本次资金费率（P4），便于审计 | Funding rate for auditability

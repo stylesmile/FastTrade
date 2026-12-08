@@ -143,10 +143,27 @@ def _write_csv_rows(path: Path, rows: list[dict[str, Any]]) -> None:
         rows (list[dict[str, Any]]): 要写入的行字典列表 | Row dicts to write.
     """
     path.parent.mkdir(parents=True, exist_ok=True)  # 递归创建父目录（已存在则不报错）| Create parent directories recursively (no error if existing)
-    with path.open("w", encoding="utf-8", newline="") as file:  # 以写模式打开 | Open in write mode
-        writer = csv.DictWriter(file, fieldnames=CSV_COLUMNS)  # 按标准列顺序写 | Write using the standard column order
+    # 原子写：先写同目录临时文件（非 .csv 后缀避免被文件列表扫描），再 os.replace 替换。
+    # 避免 open("w") 原地截断时进程中断留下半截 CSV。
+    import os
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=path.parent,
+        prefix=f".{path.name}.", suffix=".tmp", delete=False,
+    )  # 临时文件 | Temp file in same dir for atomic replace
+    try:  # 写入失败时清理临时文件 | Cleanup on failure
+        writer = csv.DictWriter(tmp, fieldnames=CSV_COLUMNS)  # 按标准列顺序写 | Write using the standard column order
         writer.writeheader()  # 写表头 | Write the header row
         writer.writerows(rows)  # 写所有数据行 | Write all data rows
+        tmp.flush()  # 刷盘 | Flush
+        os.fsync(tmp.fileno())  # 强制落盘，确保 replace 前数据完整 | Force fsync before replace
+        tmp.close()  # 关闭临时文件 | Close temp file
+        os.replace(tmp.name, path)  # 原子替换目标文件 | Atomic replace
+    finally:  # 无论如何清理残留临时文件 | Always clean leftover temp file
+        if not tmp.closed:  # 尚未关闭（写入异常）| Not closed due to error
+            tmp.close()  # 关闭 | Close
+        if os.path.exists(tmp.name):  # 临时文件仍在 | Temp still exists
+            os.unlink(tmp.name)  # 删除 | Remove
 
 
 def _dataset_name(source: str, symbol: str, interval: str, market: str = "spot") -> str:

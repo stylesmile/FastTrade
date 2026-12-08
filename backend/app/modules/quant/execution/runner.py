@@ -751,6 +751,7 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         api_secret: str = "",  # 解密后的币安 API Secret | Decrypted Binance API secret
         dry_run: bool = True,  # 是否模拟运行，默认 True | Whether to dry-run, default True
         max_price_deviation: float = 0.0,  # 开仓最大价格偏离比例，0 表示不启用 | Max entry price deviation, 0 disables
+        pretrade_rules: list | None = None,  # L1 事前风控规则集 | Pre-trade risk rules
     ) -> None:  # 构造器无返回值 | Constructor returns None
         """初始化实盘执行器 | Initialize the live executor.
 
@@ -768,6 +769,9 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
         # 开仓成交价相对信号价的最大偏离比例（审计 M12）；0 表示不启用该保护。
         # Max allowed deviation between fill and signal price for entries (audit M12); 0 disables.
         self.max_price_deviation = max(0.0, float(max_price_deviation))  # 偏离阈值 | Deviation threshold
+        self.pretrade_rules = list(pretrade_rules or [])  # L1 事前风控规则集 | Pre-trade rules
+        self._active_orders = 0  # 当前活动委托数（计数由调用方/交易所回报更新）| Active order count
+        self._recent_order_keys: set[str] = set()  # 近期订单标识（查重）| Recent order keys
         self._client = None  # 初始化下单客户端为 None | Init order client to None
         self._last_sync = 0.0  # 上次与交易所对账的单调时刻（节流用）| Last reconciliation time for throttling
         if not dry_run:  # 仅非 dry_run 时创建真实下单客户端 | Create real client only when not dry-run
@@ -841,6 +845,18 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             if capped_qty is None:  # 深度为 0 表示当前不可成交 | Zero depth means nothing is fillable now
                 raise CustomException(msg="盘口深度不足，已跳过下单")  # 抛出深度不足异常 | Raise a depth error
             qty = self._client.normalize_qty(symbol, capped_qty, market=True)  # 按 MARKET_LOT_SIZE 规整数量 | Normalize against MARKET_LOT_SIZE
+            # L1 事前风控：真实下单前运行规则集（仅开仓；平仓/止损豁免避免仓位 stranded）
+            if self.pretrade_rules and not _is_exit_side:  # 有规则且为开仓 | Pre-trade rules on entries
+                from .rules import OrderContext, evaluate_rules  # 延迟导入避免循环 | Lazy import
+
+                ctx = OrderContext(
+                    symbol=symbol, side=order.side, qty=qty, price=price,
+                    active_orders=self._active_orders, order_key=order.client_order_id or "",
+                    recent_order_keys=self._recent_order_keys,
+                )  # 构造委托上下文（数量为规整后的最终下单量）| Build context with final qty
+                verdict = evaluate_rules(self.pretrade_rules, ctx)  # 聚合判定 | Aggregate
+                if not verdict.allowed:  # 规则拒绝 | Rule rejected
+                    raise CustomException(msg=f"事前风控拒绝开仓：{verdict.reason}")  # 拒绝 | Reject
             # 平仓单豁免最小名义额（审计 M11）：小仓位/被深度截断后的残余仓位若被 minNotional
             # 拒单，止损就发不出去，仓位会永久残留。开仓单仍然校验，避免碎单。
             # Exit orders are exempt from the minimum notional (audit M11): rejecting a small

@@ -1,4 +1,4 @@
-<!-- A股/期货量化共享工作区：数据、图表、回测、模拟盘、实盘 -->
+<!-- A股/期货量化共享工作区：数据、图表、回测、模拟盘、假实盘（本地模拟，未接真实 SDK） -->
 <template>
   <!-- 卡片统一 shrink-0：避免布局 flex 链压扁卡片导致图表/表格裁切 -->
   <div class="flex flex-col gap-4 p-4 [&>*]:shrink-0">
@@ -7,7 +7,7 @@
       type="info"
       :closable="false"
       show-icon
-      description="默认离线 CSV / 模拟撮合；接入中泰 XTP 或 CTP SDK 后可切换为真实报单。"
+      description="A股/期货当前未接入 XTP/CTP 真实 SDK，仅支持本地模拟撮合：所有模式（含『实盘』）都不会向交易所报单；『实盘』选项仅用于按实盘参数本地验证。"
     />
 
     <el-card shadow="never">
@@ -143,7 +143,7 @@
           </el-table>
         </el-tab-pane>
 
-        <!-- 模拟盘 / 实盘 -->
+        <!-- 模拟盘 / 假实盘（本地模拟） -->
         <el-tab-pane :label="modeLabel" name="live">
           <!-- A股/期货柜台适配层目前为模拟实现，未接真实 SDK（审计 U2）：必须显式提示，避免误认为真实交易 -->
           <el-alert
@@ -171,7 +171,7 @@
             <el-form-item label="模式">
               <el-select v-model="liveForm.mode" style="width: 110px">
                 <el-option label="模拟盘" value="paper" />
-                <el-option label="实盘" value="live" />
+                <el-option label="实盘（本地模拟/未接真实SDK）" value="live" />
               </el-select>
             </el-form-item>
             <el-form-item label="策略">
@@ -187,10 +187,18 @@
               <el-button v-hasPerm="[`${permPrefix}:live:create`]" type="primary" :loading="busy" @click="handleCreateLive">创建</el-button>
             </el-form-item>
           </el-form>
+          <div class="text-xs text-amber-600 mb-2">
+            当前 XTP/CTP 柜台未接真实 SDK，创建后仅做本地模拟撮合，不会向交易所报单；运行结果不代表真实回报。
+          </div>
           <el-table :data="lives" border stripe size="small" max-height="360">
             <el-table-column prop="id" label="ID" width="70" />
             <el-table-column prop="name" label="名称" min-width="140" />
-            <el-table-column prop="mode" label="模式" width="90" />
+            <el-table-column prop="mode" label="模式" width="90">
+              <template #default="{ row }">{{ row.mode === 'live' ? '假实盘' : '模拟盘' }}</template>
+            </el-table-column>
+            <el-table-column label="运行性质" min-width="130">
+              <template #default><span class="text-xs text-amber-600">本地模拟（不真实报单）</span></template>
+            </el-table-column>
             <el-table-column prop="symbol" label="代码" width="130" />
             <el-table-column prop="status" label="状态" width="80" />
             <el-table-column label="操作" width="140">
@@ -236,7 +244,7 @@ const tabFromRoute = computed(() => {
 const activeTab = ref("data");
 // 该页签是「模拟盘/实盘」混合面板（表单内有 mode 下拉），标签固定为两者的合称，
 // 不再依据 activeTab 判断——paper/live 路由都由 onMounted 归一为 "live"（审计 U14）。
-const modeLabel = "模拟盘 / 实盘";
+const modeLabel = "模拟盘 / 假实盘（本地模拟）";
 
 const busy = ref(false);
 const datasets = ref<MarketDataset[]>([]);

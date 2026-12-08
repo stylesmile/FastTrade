@@ -97,12 +97,28 @@ def _read_csv(path: Path) -> list[dict[str, Any]]:
 
 
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    """写入标准 OHLCV CSV。"""
+    """写入标准 OHLCV CSV（临时文件 + os.replace 原子替换，避免半截文件）。"""
+    import os
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=CSV_COLUMNS)
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=path.parent,
+        prefix=f".{path.name}.", suffix=".tmp", delete=False,
+    )
+    try:  # 失败时清理临时文件 | Cleanup on failure
+        writer = csv.DictWriter(tmp, fieldnames=CSV_COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        tmp.close()
+        os.replace(tmp.name, path)  # 原子替换 | Atomic replace
+    finally:
+        if not tmp.closed:
+            tmp.close()
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
 
 
 def _merge(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:

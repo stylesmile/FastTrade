@@ -23,9 +23,9 @@ export interface AccountTypeConfig {
 export const ACCOUNT_TYPES: AccountTypeConfig[] = [
   { key: "web3", label: "Web3", apiPath: "/account/web3", broker: "binance", market: "web3", icon: "ri:exchange-2-line", description: "Web3 账户密钥配置" },
   { key: "binance", label: "币安", apiPath: "/account/binance", broker: "binance", market: "binance", icon: "ri:coin-line", description: "币安交易所密钥配置" },
-  { key: "astock", label: "A股", apiPath: "/account/astock", broker: "xtp", market: "astock", icon: "ri:stock-line", description: "A 股账户密钥配置（中泰 XTP）" },
+  { key: "astock", label: "A股", apiPath: "/account/astock", broker: "xtp", market: "astock", icon: "ri:stock-line", description: "A 股账户密钥配置（XTP 模拟适配层，未接真实 SDK，密钥仅占位）" },
   { key: "stock", label: "股票", apiPath: "/account/stock", broker: "stock", market: "stock", icon: "ri:stock-line", description: "股票账户密钥配置" },
-  { key: "futures", label: "期货", apiPath: "/account/futures", broker: "ctp", market: "futures", icon: "ri:bar-chart-box-line", description: "期货账户密钥配置（CTP）" },
+  { key: "futures", label: "期货", apiPath: "/account/futures", broker: "ctp", market: "futures", icon: "ri:bar-chart-box-line", description: "期货账户密钥配置（CTP 模拟适配层，未接真实 SDK，密钥仅占位）" },
 ];
 
 /** 按 market 取账户配置，未知 market 返回 undefined */
