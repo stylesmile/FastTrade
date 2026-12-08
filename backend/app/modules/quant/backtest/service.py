@@ -144,7 +144,7 @@ async def create_backtests(
                 # 现货不允许做空，合约允许 | Spot disallows shorting; futures allows it
                 allow_short=market == "futures",  # 仅合约允许做空 | Only futures markets allow shorting
                 leverage=leverage,  # 杠杆倍数（合约生效，现货 1 倍）| Leverage (applies to futures, 1x on spot)
-                final_fill_basis=getattr(params, "final_fill_basis", "close"),  # 末根口径（可对齐实盘 skip）| Final-bar basis
+                final_fill_basis=params.final_fill_basis,  # 末根口径（默认 skip，与实盘一致）| Final-bar basis
                 **venue,  # 交易所过滤规则：min_notional/lot_step/lot_min_qty | Venue filters
                 funding_rate=params.funding_rate,  # 资金费率（0=不结算）| Funding rate
                 funding_interval_hours=params.funding_interval_hours,  # 结算周期（默认8h，与实盘对齐）| Funding interval

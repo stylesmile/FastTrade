@@ -217,7 +217,7 @@ def run_backtest(
     funding_interval_hours: float = 0.0,  # 结算周期小时：0=旧行为每根结算，>0=按K线时间戳距上次满N小时结算（实盘8h）| Funding interval hours; 0=legacy per-bar
     lot_step: float = 0.0,  # LOT_SIZE 数量步长（P1），0 表示不规整（兼容历史）| Lot-size step; 0 disables
     lot_min_qty: float = 0.0,  # LOT_SIZE 最小数量（P1）| Lot-size minimum
-    final_fill_basis: str = "close",  # 末根未成交订单处理：close-按收盘撮合，skip-直接放弃 | Final-bar handling: close or skip
+    final_fill_basis: str = "skip",  # 末根未成交订单处理：skip-直接放弃（默认，与实盘一致），close-按收盘撮合（历史口径）| Final-bar handling
     dedup_count: int = 0,  # 载入阶段去重掉的重复行数（用于修正 data_quality 报告）| Rows removed at load time
     now: datetime | None = None,  # 收盘判定的参考时刻；None 取当前 UTC，测试可注入固定值 | Reference instant for closure checks; injectable for deterministic tests
 ) -> dict[str, Any]:
@@ -294,7 +294,7 @@ def run_backtest(
     if slippage <= 0:  # 未配置滑点会让回测系统性偏乐观 | Zero slippage makes results optimistic
         logger.warning("回测滑点配置为 0：成交价等于理论价，结果通常偏乐观，建议按点差/冲击成本设置")  # 记录告警 | Log a warning
     if final_fill_basis not in {"close", "skip"}:  # 口径只允许两种取值 | Only two bases are supported
-        final_fill_basis = "close"  # 非法值回退到兼容行为 | Fall back to the legacy behaviour
+        final_fill_basis = "skip"  # 非法值回退到与实盘一致的严格口径 | Fall back to the live-aligned basis
     if leverage > 1 and not allow_short:  # 现货数据集不允许开杠杆：保证金口径下"只做多"没有意义，也容易误解
         # 现货数据集的杠杆会被服务层强制为 1，这里再兜一层，避免直接调用引擎时出现口径混淆
         # Leverage is meaningless on a spot dataset and is forced to 1 by the service layer;

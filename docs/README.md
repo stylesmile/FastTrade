@@ -228,9 +228,9 @@ front-web/src/views/
 
 ## 6. 边界说明
 
-- 回测按「当前 K 线收盘产生信号 → 下一根 K 线开盘成交」撮合，最后一根 K 线的信号默认按收盘价成交
-  （`final_fill_basis="skip"` 可改为直接放弃）；末尾未收盘的 K 线会被丢弃并记入 `dropped_unclosed`，
-  避免用尚未走完的收盘价产生信号。
+- 回测按「当前 K 线收盘产生信号 → 下一根 K 线开盘成交」撮合，最后一根 K 线的信号**默认直接放弃**
+  （`final_fill_basis="skip"`，与实盘"必须等下一根开盘"对齐）；如需复现历史结果可显式传 `final_fill_basis="close"`
+  按末根收盘撮合。末尾未收盘的 K 线会被丢弃并记入 `dropped_unclosed`，避免用尚未走完的收盘价产生信号。
 - 模拟盘/实盘同样按「收盘出信号 → 下一根开盘成交」执行：行情由币安 WebSocket（kline + bookTicker）推送，
   K 线收盘瞬间驱动 tick，WebSocket 不可用时退回 REST 轮询；成交量受 L1 盘口深度约束，
   被裁掉的差额记入 `unfilled` 并由模拟盘在下一 tick 补成交。
