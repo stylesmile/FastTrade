@@ -229,6 +229,11 @@ async def optimize_strategy(params: QuantOptimizeSchema, db: AsyncSession) -> li
     csv_path = resolve_dataset_csv(dataset.file_path)  # 解析 CSV 路径 | Resolve CSV path
     candles, _ = await asyncio.to_thread(load_candles_with_meta, csv_path)  # 加载 K 线 | Load candles
     info = load_strategy(params.strategy_name)  # 加载策略类（缺 param_space 会由 optimizer 报错）| Load strategy class
+    # 与生产回测同口径（G11）：现货恒 1 倍且禁空，合约按请求杠杆；注入交易所过滤规则
+    # Match production backtest assumptions: spot forced to 1x/no short; venue filters injected.
+    market = _market_of(dataset)
+    leverage = params.leverage if market == "futures" else 1.0
+    venue = backtest_venue_kwargs(await symbol_rules(dataset.symbol))
 
     results = await asyncio.to_thread(  # CPU 密集寻优放线程 | Run optimizer in a thread
         optimize_parameters,  # 寻优函数 | Optimizer function
@@ -244,6 +249,12 @@ async def optimize_strategy(params: QuantOptimizeSchema, db: AsyncSession) -> li
         initial_cash=params.initial_cash,  # 初始资金 | Initial capital
         fee_rate=params.fee_rate,  # 手续费率 | Fee rate
         slippage=params.slippage,  # 滑点 | Slippage
+        leverage=leverage,  # 杠杆（现货 1 倍）| Leverage
+        allow_short=market == "futures",  # 现货禁空、合约允许 | Spot no short
+        final_fill_basis=params.final_fill_basis,  # 末根口径 | Final-bar basis
+        funding_rate=params.funding_rate,  # 资金费率 | Funding rate
+        funding_interval_hours=params.funding_interval_hours,  # 结算周期 | Funding interval
+        **venue,  # 交易所过滤规则：min_notional/lot_step/lot_min_qty | Venue filters
     )  # 寻优结束 | End of optimization
     # dataclass 转 dict 供 JSON 响应 | Convert dataclasses to dicts for JSON response
     return [  # 列表推导 | List comprehension

@@ -107,6 +107,16 @@ def optimize_parameters(
     initial_cash: float = 10000.0,
     fee_rate: float = 0.001,
     slippage: float = 0.0,
+    # 生产回测口径（G11）：寻优与正式回测必须用同一组执行假设，否则挑出的参数不可复现。
+    # Backtest-parity knobs: optimization and production backtests must share execution assumptions.
+    leverage: float = 1.0,
+    allow_short: bool = True,
+    final_fill_basis: str = "skip",
+    funding_rate: float = 0.0,
+    funding_interval_hours: float = 8.0,
+    min_notional: float = 0.0,
+    lot_step: float = 0.0,
+    lot_min_qty: float = 0.0,
 ) -> list[OptimizationResult]:
     """执行参数寻优，返回按目标值降序排列的结果列表。
 
@@ -127,6 +137,19 @@ def optimize_parameters(
     if not param_space:
         raise ValueError("策略类必须声明 param_space 类属性才能做参数优化")
 
+    # 训练集与验证集共用同一组执行假设，保证寻优结果可复现到生产回测
+    # Both train and validation runs share identical execution assumptions.
+    parity_kwargs: dict[str, Any] = {
+        "leverage": leverage,
+        "allow_short": allow_short,
+        "final_fill_basis": final_fill_basis,
+        "funding_rate": funding_rate,
+        "funding_interval_hours": funding_interval_hours,
+        "min_notional": min_notional,
+        "lot_step": lot_step,
+        "lot_min_qty": lot_min_qty,
+    }
+
     train, validation = _split(candles, train_ratio)
     combos = _sample_space(param_space, mode, trials, seed)
     results: list[OptimizationResult] = []
@@ -141,6 +164,7 @@ def optimize_parameters(
             initial_cash=initial_cash,
             fee_rate=fee_rate,
             slippage=slippage,
+            **parity_kwargs,
         )
         objective_value = float(train_result.get("sharpe", 0.0) if objective == "sharpe" else train_result.get("total_return", 0.0))
 
@@ -154,6 +178,7 @@ def optimize_parameters(
                 initial_cash=initial_cash,
                 fee_rate=fee_rate,
                 slippage=slippage,
+                **parity_kwargs,
             )
             validation_return = float(validation_result.get("total_return", 0.0))
 

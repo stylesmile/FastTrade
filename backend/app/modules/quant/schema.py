@@ -278,6 +278,11 @@ class QuantOptimizeSchema(BaseModel):
     initial_cash: float = Field(default=10000.0, gt=0, description="初始资金")  # 初始资金 | Initial capital
     fee_rate: float = Field(default=0.001, ge=0, le=0.1, description="手续费率")  # 手续费率 | Fee rate
     slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例")  # 滑点比例 | Slippage
+    # 寻优与生产回测的口径字段（G11）：不传则按市场推断/引擎默认，保证挑出的参数可复现
+    leverage: float = Field(default=1.0, ge=1, le=125, description="寻优杠杆倍数（现货恒为 1）")  # 杠杆 | Leverage
+    final_fill_basis: str = Field(default="skip", description="末根成交口径：skip-放弃，close-按收盘撮合")  # 末根口径 | Final-bar basis
+    funding_rate: float = Field(default=0.0, description="资金费率（正多头付/负空头付，0=不结算）")  # 资金费率 | Funding rate
+    funding_interval_hours: float = Field(default=8.0, gt=0, description="资金费结算周期（小时）")  # 结算周期 | Funding interval
 
 
 class QuantLiveStrategyCreateSchema(QuantIntervalValidatorMixin):
