@@ -173,14 +173,32 @@ def check_paper_consistency(
     short_delta = float(ledger_short_qty) - short_qty  # 空头差额（G13）| Short delta
     long_short_consistent = abs(short_delta) <= tolerance  # 空头是否一致 | Short consistent
     short_fields = {"replay_short_qty": short_qty, "short_qty_delta": short_delta}  # 空头字段（G13）| Short fields
-    if not items or oversold:  # 无流水或窗口不完整 | No flows or incomplete window
+    if not items:  # 完全无成交流水 | No fill records at all
+        # 账本有持仓却一条流水都没有，是"崩溃丢流水/账本被篡改"的不可能状态：
+        # 不能再当成"无法判定"放过，必须显式判不一致并告警（空仓初始状态仍合法）。
+        # A position with zero fills is impossible in normal operation; treat it as drift.
+        has_position = abs(ledger_qty) > tolerance or abs(float(ledger_short_qty)) > tolerance
+        return LedgerConsistencyReport(
+            consistent=not has_position,
+            ledger_qty=ledger_qty,
+            replay_qty=qty,
+            qty_delta=delta,
+            replay_complete=False,
+            message=(
+                "账本有持仓但无成交流水，疑似丢流水或账本漂移，建议人工核对"
+                if has_position
+                else "成交流水为空，账本空仓，跳过模拟盘一致性判定"
+            ),
+            **short_fields,
+        )
+    if oversold:  # 窗口不完整（卖出超持仓）| Truncated window (sell beyond holdings)
         return LedgerConsistencyReport(
             consistent=True,  # 无法判定，不误报 | Cannot judge; do not false-alarm
             ledger_qty=ledger_qty,
             replay_qty=qty,
             qty_delta=delta,
             replay_complete=False,
-            message="成交流水为空或窗口不完整，跳过模拟盘一致性判定",
+            message="成交流水窗口不完整（卖出超过持仓），跳过模拟盘一致性判定",
             **short_fields,
         )
     if abs(delta) <= tolerance and long_short_consistent:  # 多空都一致 | Both sides consistent
