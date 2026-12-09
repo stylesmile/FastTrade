@@ -27,7 +27,9 @@ from app.utils.import_util import ImportUtil
 ImportUtil.find_models(MappedBase)
 
 from ..quant.backtest.engine import load_candles, run_backtest
+from ..quant.backtest.service import backtest_venue_kwargs
 from ..quant.execution.base import AccountLedger
+from ..quant.execution.exchange import symbol_rules
 from ..quant.strategy.loader import load_strategy
 from .broker import get_broker
 from .config import get_market
@@ -303,6 +305,30 @@ async def read_candles(market_key: str, db: AsyncSession, dataset_id: int, *, li
     }
 
 
+def market_backtest_kwargs(params: MarketBacktestCreateSchema, rules: dict) -> dict[str, Any]:
+    """把 A股/期货回测参数与交易所规则组装为引擎实参（与 web3 同口径）。
+
+    规则查询失败（空字典）时退化为 0（无约束），不中断回测；末根口径与资金费
+    参数与生产回测一致，避免实盘会拒的碎单在回测成交、末根口径与实盘相悖。
+
+    参数:
+        params: 市场回测请求参数 | Backtest request.
+        rules: symbol_rules 返回的规则字典 | Venue rule dict.
+
+    返回:
+        dict: run_backtest 的口径实参 | Engine kwargs.
+    """
+    kwargs = dict(backtest_venue_kwargs(rules))
+    kwargs.update(
+        {
+            "final_fill_basis": params.final_fill_basis,
+            "funding_rate": params.funding_rate,
+            "funding_interval_hours": params.funding_interval_hours,
+        }
+    )
+    return kwargs
+
+
 async def create_backtest(
     market_key: str,
     params: MarketBacktestCreateSchema,
@@ -336,6 +362,9 @@ async def create_backtest(
         if not path.is_absolute():
             path = PROJECT_ROOT / path
         candles = await asyncio.to_thread(load_candles, path)
+        # 与 web3 同口径：注入交易所过滤规则、末根成交口径与资金费参数。
+        # A股/期货品种在币安规则源查不到时退化为 0（无约束），不中断回测。
+        venue = market_backtest_kwargs(params, await symbol_rules(dataset.symbol))
         result = await asyncio.to_thread(
             run_backtest,
             candles,
@@ -350,6 +379,7 @@ async def create_backtest(
             # 做空口径：显式指定优先；未指定时按市场推断——A股现货禁空，期货允许做空。
             # 与 live 实例 allow_short 默认值保持一致，避免回测能开空、模拟盘却开不了。
             allow_short=params.allow_short if params.allow_short is not None else (market_key == "futures"),
+            **venue,
         )
     except CustomException:
         # 业务异常（如行情文件不合法）原样透传，不能被下面的宽泛分支二次包装，

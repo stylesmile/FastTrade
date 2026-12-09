@@ -76,6 +76,9 @@ class MarketBacktestCreateSchema(BaseModel):
     slippage: float = Field(default=0.0, ge=0, le=0.1, description="滑点比例")
     leverage: float = Field(default=1.0, ge=1, le=125, description="杠杆倍数，1=全额，>1=保证金交易（期货/合约生效）")
     allow_short: bool | None = Field(default=None, description="是否允许做空；None 时按市场推断（A股 False / 期货 True）")
+    final_fill_basis: str = Field(default="skip", description="末根成交口径：skip-放弃（与实盘一致），close-按收盘撮合（历史口径）")
+    funding_rate: float = Field(default=0.0, description="资金费率（正多头付/负空头付，0=不结算）")
+    funding_interval_hours: float = Field(default=8.0, gt=0, description="资金费结算周期（小时）")
     description: str | None = Field(default=None, description="备注")
 
 
