@@ -779,6 +779,29 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
 
             self._client = BinanceOrderClient(api_key, api_secret)  # 用密钥构造下单客户端 | Build order client with credentials
 
+    async def _resolve_active_orders(self, symbol: str, *, fail_closed: bool = True) -> int:
+        """从交易所查询当前活动委托数（事前风控的真实计数来源）。
+
+        参数:
+            symbol: 规范化交易对 | Normalized symbol.
+            fail_closed: 查询失败时是否抛异常（配置活动委托规则时必须 fail-closed）| Raise on failure.
+
+        返回:
+            int: 当前挂单数；查询失败且 fail_closed=False 时返回 0 | Active order count.
+        """
+        if self._client is None:  # 无客户端（dry_run）时无真实挂单 | No client in dry-run
+            return 0
+        try:  # 同步 REST 调用放线程执行，避免阻塞事件循环 | Offload blocking REST to a thread
+            orders = await asyncio.to_thread(self._client.open_orders, symbol)
+        except CustomException as exc:  # 查询失败 | Query failed
+            if fail_closed:  # 配置了活动委托规则时不能假装为 0 | Cannot pretend zero when a rule is configured
+                raise CustomException(msg=f"无法确认活动委托数（{exc}），已拒绝开仓") from exc
+            logger.warning(f"活动委托数查询失败({symbol})：{exc}")  # 记录告警 | Log a warning
+            return 0
+        # 只计本系统订单（ft- 前缀）：用户手工挂的保护单不应触发策略的风控计数
+        # Only count our own orders: the user's manual orders must not trip strategy limits.
+        return sum(1 for order in (orders or []) if str(order.get("clientOrderId") or "").startswith(_SYSTEM_ORDER_PREFIX))
+
     async def execute(  # 执行订单 | Execute an order
         self,  # 实例自身 | Instance reference
         order: OrderRequest,  # 下单请求 | Order request
@@ -847,8 +870,12 @@ class LiveExecutor:  # 实盘执行器 | Live trading executor
             qty = self._client.normalize_qty(symbol, capped_qty, market=True)  # 按 MARKET_LOT_SIZE 规整数量 | Normalize against MARKET_LOT_SIZE
             # L1 事前风控：真实下单前运行规则集（仅开仓；平仓/止损豁免避免仓位 stranded）
             if self.pretrade_rules and not _is_exit_side:  # 有规则且为开仓 | Pre-trade rules on entries
-                from .rules import OrderContext, evaluate_rules  # 延迟导入避免循环 | Lazy import
+                from .rules import ActiveOrderLimitRule, OrderContext, evaluate_rules  # 延迟导入避免循环 | Lazy import
 
+                # 活动委托数来自交易所实时挂单，而非恒为 0 的占位值；查询失败时 fail-closed。
+                # Active-order count comes from real open orders, not a stuck placeholder.
+                needs_active_count = any(isinstance(r, ActiveOrderLimitRule) and r.enabled for r in self.pretrade_rules)
+                self._active_orders = await self._resolve_active_orders(symbol, fail_closed=needs_active_count)
                 ctx = OrderContext(
                     symbol=symbol, side=order.side, qty=qty, price=price,
                     active_orders=self._active_orders, order_key=order.client_order_id or "",
