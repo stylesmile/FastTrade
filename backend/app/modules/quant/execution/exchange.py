@@ -37,6 +37,9 @@ BINANCE_ACCOUNT_URL = "https://api.binance.com/api/v3/account"  # 账户信息�
 BINANCE_EXCHANGE_INFO_URL = "https://api.binance.com/api/v3/exchangeInfo"  # 交易规则接口（步长/最小名义额）| Exchange rules endpoint (step size / min notional)
 BINANCE_OPEN_ORDERS_URL = "https://api.binance.com/api/v3/openOrders"  # 当前挂单（对账用）| Current open orders (reconciliation)
 BINANCE_MY_TRADES_URL = "https://api.binance.com/api/v3/myTrades"  # 成交明细（手续费回填/盈亏复核）| Trade list (fee backfill / PnL audit)
+# U 本位合约资金费率指数接口：结算时点取 lastFundingRate（只在触达结算时点时才请求）
+# USDT-M futures funding-rate endpoint; only queried at the settlement instant.
+BINANCE_FAPI_PREMIUM_INDEX_URL = "https://fapi.binance.com/fapi/v1/premiumIndex"
 DEFAULT_KLINE_LIMIT = 300  # 默认拉取 K 线根数 | Default number of candles to fetch
 ORDER_FINAL_STATUS = {"FILLED", "CANCELED", "REJECTED", "EXPIRED"}  # 订单终态集合 | Terminal order statuses
 
@@ -143,6 +146,52 @@ async def symbol_rules(symbol: str) -> dict[str, float | str]:  # 异步获取�
         rules = _empty_symbol_rules()  # 退化为无约束 | Degrade to unconstrained
         _RULES_CACHE[key] = (now, rules, False)  # 短时缓存失败结果 | Cache the failure briefly
         return rules  # 返回空规则 | Return empty rules
+
+
+# 资金费率进程缓存：交易对 -> (取到时刻, 费率, 是否成功)
+# Funding-rate cache: symbol -> (fetched_at, rate, ok). 成功缓存 60s，失败短缓存 15s，
+# 避免结算时点网络抖动放大成重复请求，又不至于长期使用过期费率。
+_FUNDING_RATE_CACHE: dict[str, tuple[float, float, bool]] = {}
+_FUNDING_TTL_OK = 60.0  # 成功结果 TTL（秒）| Success TTL in seconds
+_FUNDING_TTL_FAIL = 15.0  # 失败结果 TTL（秒）| Failure TTL in seconds
+
+
+async def fetch_funding_rate(symbol: str, *, fallback: float = 0.0) -> float:
+    """异步读取币安合约资金费率，带进程 TTL 缓存与失败回退。
+
+    只在结算时点调用：成功缓存 60 秒、失败缓存 15 秒，避免频繁请求。
+    请求失败（网络/HTTP/JSON/字段非法）时记录 warning 并返回 ``fallback``，
+    保证资金费获取失败不影响结算判定。
+
+    参数 | Parameters:
+        symbol (str): 交易对，如 BTC/USDT 或 BTCUSDT | Symbol, with or without slash.
+        fallback (float): 获取失败时回退的费率 | Rate returned on lookup failure.
+
+    返回 | Returns:
+        float: 最近一次资金费率；失败时为 fallback | Latest funding rate or fallback.
+    """
+    key = str(symbol or "").replace("/", "").upper()  # 规范化为交易所写法 | Normalize to the venue's form
+    if not key:  # 空交易对直接回退 | Empty symbol falls back
+        return float(fallback)
+    cached = _FUNDING_RATE_CACHE.get(key)  # 读缓存 | Read cache
+    now = time.monotonic()  # 单调时钟，避免系统时间跳变 | Monotonic clock
+    if cached is not None:  # 命中缓存时按成功/失败区分 TTL | Distinguish TTL by outcome
+        fetched_at, rate, ok = cached
+        if now - fetched_at < (_FUNDING_TTL_OK if ok else _FUNDING_TTL_FAIL):
+            return rate
+    try:  # 获取失败不应中断结算 | A failed lookup must not break settlement
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "FastTradeQuant/1.0"}) as client:
+            response = await client.get(BINANCE_FAPI_PREMIUM_INDEX_URL, params={"symbol": key})
+            response.raise_for_status()  # HTTP 错误时抛出 | Raise on HTTP error
+            payload = response.json()  # 解析 JSON | Parse JSON
+        rate = float(payload["lastFundingRate"])  # 取资金费率字段 | Read the funding-rate field
+        _FUNDING_RATE_CACHE[key] = (now, rate, True)  # 缓存成功结果 | Cache success
+        return rate
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:  # 网络/格式异常 | Network or shape error
+        logger.warning(f"资金费率查询失败({symbol})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
+        value = float(fallback)  # 回退配置费率 | Fall back to configured rate
+        _FUNDING_RATE_CACHE[key] = (now, value, False)  # 短时缓存失败结果 | Cache failure briefly
+        return value
 
 
 def fetch_klines(  # 同步拉取最新 K 线 | Fetch latest candles synchronously

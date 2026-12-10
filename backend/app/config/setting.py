@@ -146,6 +146,11 @@ class Settings(BaseSettings):
     # 币安每 8 小时结算一次是常见默认；费率随市场变动，部署方需按实际情况更新。
     QUANT_FUNDING_RATE: float = 0.0
     QUANT_FUNDING_INTERVAL_HOURS: float = 8.0
+    # 资金费率来源：config-始终使用 QUANT_FUNDING_RATE；api-结算时点读取币安合约资金费率，
+    # 请求失败自动回退到配置费率（不影响结算判定）。只对合约实例生效。
+    QUANT_FUNDING_RATE_SOURCE: str = "config"
+    # 真实资金费率缓存 TTL（秒）：成功结果缓存时长；失败结果固定短缓存 15 秒避免重试风暴。
+    QUANT_FUNDING_RATE_CACHE_TTL: float = 60.0
 
     # ================================================= #
     # ******************** 时区配置 ******************** #
