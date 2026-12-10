@@ -56,7 +56,18 @@ export interface MarketImportForm {
 export interface MarketImportResult { id: number; name: string; row_count: number; file_path: string }
 export interface MarketBacktestForm {
   dataset_id: number; strategy_name: string; name?: string;
-  initial_cash?: number; fee_rate?: number; slippage?: number; description?: string;
+  initial_cash?: number; fee_rate?: number; slippage?: number;
+  /** 杠杆倍数，1=全额，>1=保证金交易（期货生效） */
+  leverage?: number;
+  /** 是否允许做空；不传则按市场推断（A股 False / 期货 True） */
+  allow_short?: boolean | null;
+  /** 末根成交口径：skip-放弃（与实盘一致），close-按收盘撮合（历史口径） */
+  final_fill_basis?: string;
+  /** 资金费率，0=不结算 */
+  funding_rate?: number;
+  /** 资金费结算周期（小时），默认 8 */
+  funding_interval_hours?: number;
+  description?: string;
 }
 export interface MarketBacktest {
   id: number; name: string; strategy_name: string; symbol: string; interval: string;
@@ -67,12 +78,22 @@ export interface MarketBacktest {
 export interface MarketLiveForm {
   name: string; mode: "paper" | "live"; strategy_name: string; symbol: string; interval: string;
   initial_cash?: number; fee_rate?: number; slippage?: number;
-  dry_run?: boolean; allow_short?: boolean; broker_config?: Record<string, unknown>; description?: string;
+  /** 实盘是否模拟运行；A股/期货柜台未接真实 SDK，关闭也只是本地模拟 */
+  dry_run?: boolean;
+  allow_short?: boolean;
+  /** 杠杆倍数，1=全额，>1=保证金交易（期货生效） */
+  leverage?: number;
+  /** 柜台配置（如 prices 初始价），当前表单未暴露，仅类型保留 */
+  broker_config?: Record<string, unknown>;
+  description?: string;
 }
 export interface MarketLive {
   id: number; name: string; mode: string; strategy_name: string; symbol: string; interval: string;
   initial_cash: number; fee_rate: number; slippage: number; dry_run: boolean; allow_short: boolean;
-  status: number; account?: Record<string, unknown> | null; last_result?: Record<string, unknown> | null;
+  status: number; account?: Record<string, unknown> | null;
+  /** 账户净值（来自 account 快照 equity），便于列表展示 */
+  equity?: number;
+  last_result?: Record<string, unknown> | null;
   last_error?: string | null; last_tick_time?: string | null; description?: string | null;
 }
 export interface MarketTickForm { price?: number; candles_file?: string; reason?: string }

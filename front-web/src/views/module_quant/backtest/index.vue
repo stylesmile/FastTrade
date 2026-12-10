@@ -57,8 +57,22 @@
           />
           <span class="ml-2 text-xs text-gray-500">仅合约生效；现货自动按 1x 全额回测</span>
         </el-form-item>
+        <el-form-item label="末根口径">
+          <el-select v-model="form.final_fill_basis" style="width: 160px">
+            <el-option label="放弃（对齐实盘）" value="skip" />
+            <el-option label="按收盘撮合（旧口径）" value="close" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="资金费率">
+          <el-input-number v-model="form.funding_rate" :step="0.0001" :precision="6" style="width: 130px" />
+          <span class="ml-2 text-xs text-gray-500">0 表示不结算</span>
+        </el-form-item>
+        <el-form-item label="结算周期">
+          <el-input-number v-model="form.funding_interval_hours" :min="1" :step="1" :precision="1" style="width: 110px" />
+          <span class="ml-2 text-xs text-gray-500">小时，默认 8</span>
+        </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="running" @click="handleRun">开始回测</el-button>
+          <el-button v-hasPerm="['module_quant:backtest:run']" type="primary" :loading="running" @click="handleRun">开始回测</el-button>
         </el-form-item>
       </el-form>
       <div class="text-xs text-gray-500">
@@ -103,6 +117,21 @@
             <el-option label="夏普" value="sharpe" />
             <el-option label="总收益" value="total_return" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="杠杆">
+          <el-input-number v-model="optForm.leverage" :min="1" :max="125" :step="1" :precision="0" style="width: 110px" />
+        </el-form-item>
+        <el-form-item label="末根口径">
+          <el-select v-model="optForm.final_fill_basis" style="width: 150px">
+            <el-option label="放弃（对齐实盘）" value="skip" />
+            <el-option label="按收盘撮合" value="close" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="资金费率">
+          <el-input-number v-model="optForm.funding_rate" :step="0.0001" :precision="6" style="width: 120px" />
+        </el-form-item>
+        <el-form-item label="结算周期(h)">
+          <el-input-number v-model="optForm.funding_interval_hours" :min="1" :step="1" :precision="1" style="width: 110px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="optimizing" :disabled="!optForm.dataset_id || !optForm.strategy_name" @click="handleOptimize">开始寻优</el-button>
@@ -165,6 +194,8 @@
             期末强平价：{{ activeMetrics.liquidation_price.toFixed(2) }}
           </span>
           <span v-if="activeMetrics.liquidated" class="text-red-500">本次回测触发过强制平仓</span>
+          <span>末根口径：{{ fillBasisText(activeMetrics.final_fill_basis) }}</span>
+          <span>资金费率：{{ activeMetrics.funding_rate ?? 0 }}</span>
         </div>
         <div class="mb-4">
           <div class="text-xs text-gray-500 mb-1">净值曲线（{{ activeEquity.length }} 个点）</div>
@@ -273,6 +304,10 @@ const form = ref({
   fee_rate: 0.001,
   slippage: 0.0,
   leverage: 1,
+  // 末根成交口径与资金费结算口径（与后端 schema 默认值一致）
+  final_fill_basis: "skip" as "skip" | "close",
+  funding_rate: 0,
+  funding_interval_hours: 8,
 });
 const running = ref(false);
 // 参数寻优状态
@@ -284,6 +319,11 @@ const optForm = ref<QuantOptimizeForm>({
   mode: "grid",
   trials: 20,
   objective: "sharpe",
+  // 寻优与生产回测使用一致的口径，避免挑出的参数不可复现（审计 G11）
+  leverage: 1,
+  final_fill_basis: "skip",
+  funding_rate: 0,
+  funding_interval_hours: 8,
 });
 const listLoading = ref(false);
 const recordPage = ref(1);
@@ -319,6 +359,9 @@ const formatPercent = (value: number): string => `${(value * 100).toFixed(2)}%`;
 
 /** 杠杆文案：1 倍即现货全额，其余显示为 Nx。 */
 const formatLeverage = (value?: number | null): string => (value && value > 0 ? `${value}x` : "1x");
+
+/** 末根成交口径文案。 */
+const fillBasisText = (value?: string): string => ({ skip: "放弃（对齐实盘）", close: "按收盘撮合" })[value ?? ""] ?? value ?? "-";
 
 /** 成交方向中文。 */
 const sideText = (side: string): string =>
@@ -394,6 +437,10 @@ const handleRun = async () => {
       // 杠杆对合约数据集生效；后端会按每个数据集的市场自动收敛
       // （现货强制 1x，合约使用此值），因此混选时统一提交即可。
       leverage: form.value.leverage,
+      // 口径字段原样透传，保证前端表单与后端 schema 契约一致
+      final_fill_basis: form.value.final_fill_basis,
+      funding_rate: form.value.funding_rate,
+      funding_interval_hours: form.value.funding_interval_hours,
     });
     results.value = res?.data ?? [];
     activeResultId.value = String(results.value[0]?.id ?? "");

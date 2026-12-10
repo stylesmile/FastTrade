@@ -188,6 +188,12 @@ export interface QuantLiveStrategyForm {
   /** 从密钥表选择的密钥ID；传入后复制其密文到实例，与表单明文 api_key/api_secret 二选一 */
   key_id?: number | null;
   description?: string | null;
+  /** 账户单日最大亏损（计价币），0 表示不启用；存于 account 快照 JSON，无需 DB 迁移 */
+  max_daily_loss?: number;
+  /** 账户最大持仓名义额，0 表示不启用 */
+  max_position_notional?: number;
+  /** 账户单笔最大名义额，0 表示不启用 */
+  max_order_notional?: number;
 }
 
 export interface QuantLiveStrategyUpdateForm {
@@ -201,6 +207,10 @@ export interface QuantLiveStrategyUpdateForm {
   description?: string;
   /** 确认切换为真实交易（dry_run=False 时必填 true，审计 M21）| Real-trading confirmation */
   confirm_real_trading?: boolean;
+  /** 以下风控限额：不传表示不改，0 表示关闭该项 */
+  max_daily_loss?: number;
+  max_position_notional?: number;
+  max_order_notional?: number;
 }
 
 export interface QuantLiveTradeRecord {

@@ -87,6 +87,12 @@ export interface QuantBacktestForm {
   slippage?: number;
   /** 杠杆倍数，1=现货全额，>1=合约保证金（仅合约数据集生效） */
   leverage?: number;
+  /** 末根信号成交口径：skip-放弃（默认，与实盘对齐）；close-按末根收盘撮合（历史口径） */
+  final_fill_basis?: "close" | "skip";
+  /** 资金费率，0=不结算；正多头付/负空头付 */
+  funding_rate?: number;
+  /** 资金费结算周期小时，默认 8 */
+  funding_interval_hours?: number;
   description?: string;
 }
 
@@ -102,6 +108,14 @@ export interface QuantOptimizeForm {
   initial_cash?: number;
   fee_rate?: number;
   slippage?: number;
+  /** 寻优杠杆倍数，1=现货全额 */
+  leverage?: number;
+  /** 末根成交口径：skip-放弃，close-按收盘撮合 */
+  final_fill_basis?: string;
+  /** 资金费率，0=不结算 */
+  funding_rate?: number;
+  /** 资金费结算周期（小时） */
+  funding_interval_hours?: number;
 }
 
 /** 参数寻优结果 */
@@ -155,6 +169,12 @@ export interface QuantBacktestResult {
   liquidation_price?: number;
   /** 是否触发过强制平仓 */
   liquidated?: boolean;
+  /** 末根成交口径：skip-放弃，close-按收盘撮合 */
+  final_fill_basis?: string;
+  /** 本次回测使用的资金费率，0=不结算 */
+  funding_rate?: number;
+  /** 本次回测的资金费结算周期（小时） */
+  funding_interval_hours?: number;
 }
 
 export interface QuantBacktestTable {

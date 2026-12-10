@@ -119,8 +119,35 @@
             <el-form-item label="初始资金">
               <el-input-number v-model="backtestForm.initial_cash" :min="1" style="width: 140px" />
             </el-form-item>
+            <el-form-item label="手续费率">
+              <el-input-number v-model="backtestForm.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
+            </el-form-item>
+            <el-form-item label="滑点">
+              <el-input-number v-model="backtestForm.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 120px" />
+            </el-form-item>
+            <el-form-item label="杠杆">
+              <el-input-number v-model="backtestForm.leverage" :min="1" :max="125" :step="1" :precision="0" style="width: 110px" />
+            </el-form-item>
+            <el-form-item label="做空">
+              <el-switch
+                :model-value="backtestForm.allow_short ?? false"
+                @update:model-value="backtestForm.allow_short = Boolean($event)"
+              />
+            </el-form-item>
+            <el-form-item label="末根口径">
+              <el-select v-model="backtestForm.final_fill_basis" style="width: 150px">
+                <el-option label="放弃（对齐实盘）" value="skip" />
+                <el-option label="按收盘撮合" value="close" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="资金费率">
+              <el-input-number v-model="backtestForm.funding_rate" :step="0.0001" :precision="6" style="width: 120px" />
+            </el-form-item>
+            <el-form-item label="结算周期(h)">
+              <el-input-number v-model="backtestForm.funding_interval_hours" :min="1" :step="1" :precision="1" style="width: 110px" />
+            </el-form-item>
             <el-form-item>
-              <el-button type="primary" :loading="busy" @click="handleBacktest">运行回测</el-button>
+              <el-button v-hasPerm="[`${permPrefix}:backtest:run`]" type="primary" :loading="busy" @click="handleBacktest">运行回测</el-button>
             </el-form-item>
           </el-form>
           <el-table :data="backtests" border stripe size="small" max-height="360">
@@ -183,6 +210,25 @@
             <el-form-item label="周期">
               <el-input v-model="liveForm.interval" style="width: 80px" />
             </el-form-item>
+            <el-form-item label="初始资金">
+              <el-input-number v-model="liveForm.initial_cash" :min="1" style="width: 140px" />
+            </el-form-item>
+            <el-form-item label="手续费率">
+              <el-input-number v-model="liveForm.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
+            </el-form-item>
+            <el-form-item label="滑点">
+              <el-input-number v-model="liveForm.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 120px" />
+            </el-form-item>
+            <el-form-item label="dry-run">
+              <el-switch v-model="liveForm.dry_run" />
+              <span class="ml-2 text-xs text-gray-500">{{ liveForm.dry_run ? '模拟' : '真实下单（本地模拟）' }}</span>
+            </el-form-item>
+            <el-form-item label="做空">
+              <el-switch v-model="liveForm.allow_short" />
+            </el-form-item>
+            <el-form-item label="杠杆">
+              <el-input-number v-model="liveForm.leverage" :min="1" :max="125" :step="1" :precision="0" style="width: 110px" />
+            </el-form-item>
             <el-form-item>
               <el-button v-hasPerm="[`${permPrefix}:live:create`]" type="primary" :loading="busy" @click="handleCreateLive">创建</el-button>
             </el-form-item>
@@ -200,7 +246,13 @@
               <template #default><span class="text-xs text-amber-600">本地模拟（不真实报单）</span></template>
             </el-table-column>
             <el-table-column prop="symbol" label="代码" width="130" />
+            <el-table-column label="净值" width="120">
+              <template #default="{ row }">{{ row.equity ?? row.account?.equity ?? '-' }}</template>
+            </el-table-column>
             <el-table-column prop="status" label="状态" width="80" />
+            <el-table-column label="最近错误" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }"><span class="text-xs text-red-500">{{ row.last_error || '-' }}</span></template>
+            </el-table-column>
             <el-table-column label="操作" width="140">
               <template #default="{ row }">
                 <el-button v-hasPerm="[`${permPrefix}:live:run`]" link type="primary" @click="handleTick(row as MarketLive)">运行一次</el-button>
@@ -225,6 +277,7 @@ import QuantAStockAPI from "@api/module_quant_astock/index.ts";
 import QuantFuturesAPI from "@api/module_quant_futures/index.ts";
 import type {
   MarketDataset, MarketCandle, MarketBacktest, MarketLive, MarketLocalFile,
+  MarketBacktestForm, MarketLiveForm,
 } from "@api/module_quant_astock/index.ts";
 
 const props = defineProps<{ market: "astock" | "futures"; initialTab?: string }>();
@@ -279,10 +332,19 @@ const chartRows = computed(() => {
 });
 
 const importForm = ref({ file_path: "", symbol: "", interval: "1d", source: "local" });
-const backtestForm = ref({ dataset_id: 0 as number, strategy_name: "SmaCrossStrategy", initial_cash: 10000 });
-const liveForm = ref({
-  name: "", mode: "paper" as "paper" | "live", strategy_name: "SmaCrossStrategy",
+const backtestForm = ref<MarketBacktestForm>({
+  dataset_id: 0, strategy_name: "SmaCrossStrategy", initial_cash: 10000,
+  fee_rate: 0.001, slippage: 0, leverage: 1, allow_short: null,
+  // 末根成交口径与资金费结算口径（与后端 schema 默认值一致）
+  final_fill_basis: "skip", funding_rate: 0, funding_interval_hours: 8,
+});
+const liveForm = ref<MarketLiveForm>({
+  name: "", mode: "paper", strategy_name: "SmaCrossStrategy",
   symbol: "", interval: "1d",
+  initial_cash: 10000, fee_rate: 0.001, slippage: 0,
+  dry_run: true, allow_short: false, leverage: 1,
+  // broker_config（柜台配置如 prices 初始价）结构复杂且当前无 UI，暂不暴露；
+  // 类型保留，payload 中不携带，后端按默认空配置处理。
 });
 
 const fetchFiles = async () => {

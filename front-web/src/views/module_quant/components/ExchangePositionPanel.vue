@@ -82,6 +82,7 @@
         <el-table-column label="操作" width="90" fixed="right">
           <template #default="{ row }">
             <el-button
+              v-hasPerm="['module_quant:position:update']"
               link
               type="danger"
               size="small"

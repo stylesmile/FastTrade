@@ -13,7 +13,7 @@
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">{{ label }}交易所密钥</span>
-          <el-button type="primary" size="small" @click="openCreate">新增密钥</el-button>
+          <el-button v-hasPerm="[`${permPrefix}:key:create`]" type="primary" size="small" @click="openCreate">新增密钥</el-button>
         </div>
       </template>
 
@@ -51,8 +51,8 @@
         <el-table-column prop="description" label="备注" min-width="160" show-overflow-tooltip />
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openEdit(row as ExchangeKey)">编辑</el-button>
-            <el-button link type="danger" size="small" @click="remove(row as ExchangeKey)">删除</el-button>
+            <el-button v-hasPerm="[`${permPrefix}:key:update`]" link type="primary" size="small" @click="openEdit(row as ExchangeKey)">编辑</el-button>
+            <el-button v-hasPerm="[`${permPrefix}:key:delete`]" link type="danger" size="small" @click="remove(row as ExchangeKey)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -116,12 +116,24 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { createAccountApi, type ExchangeKey, type ExchangeKeyForm, type KeyTestResult } from "@api/module_quant/account.ts";
 
 const props = defineProps<{ apiPath: string; broker: string; label: string }>();
 const api = createAccountApi(props.apiPath);
+
+/**
+ * 权限前缀按 apiPath 推导，与后端 build_router 的 perm_prefix 保持一致：
+ * /quant* → module_quant；/quant-astock 或 /account/astock|stock → module_quant_astock；
+ * /quant-futures 或 /account/futures → module_quant_futures。
+ */
+const permPrefix = computed(() => {
+  const p = props.apiPath;
+  if (p.includes("futures")) return "module_quant_futures";
+  if (p.includes("astock") || p.includes("/stock")) return "module_quant_astock";
+  return "module_quant";
+});
 
 const items = ref<ExchangeKey[]>([]);
 const loading = ref(false);

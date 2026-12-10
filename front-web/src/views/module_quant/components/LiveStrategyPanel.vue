@@ -81,6 +81,22 @@
           <el-button type="primary" :loading="creating" @click="handleCreate">{{ tLive('quantLive.btnCreate') }}</el-button>
         </el-form-item>
       </el-form>
+      <el-collapse v-if="mode === 'live'" class="mt-1">
+        <el-collapse-item title="高级风控（账户级限额，0 表示不启用）" name="risk">
+          <el-form :model="form" label-width="110px" inline>
+            <el-form-item label="日亏损上限">
+              <el-input-number v-model="form.max_daily_loss" :min="0" :step="100" style="width: 150px" />
+              <span class="ml-2 text-xs text-gray-500">当日亏损达上限后拒绝开仓</span>
+            </el-form-item>
+            <el-form-item label="持仓名义额上限">
+              <el-input-number v-model="form.max_position_notional" :min="0" :step="1000" style="width: 150px" />
+            </el-form-item>
+            <el-form-item label="单笔名义额上限">
+              <el-input-number v-model="form.max_order_notional" :min="0" :step="1000" style="width: 150px" />
+            </el-form-item>
+          </el-form>
+        </el-collapse-item>
+      </el-collapse>
       <div v-if="mode === 'live' && !form.dry_run" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
         <el-form-item label="密钥来源">
           <el-select v-model="form.key_id" clearable placeholder="从密钥表选择（可选）" style="width: 100%">
@@ -113,6 +129,14 @@
         <el-table-column prop="strategy_name" :label="tLive('quantLive.colStrategy')" width="150" />
         <el-table-column prop="symbol" :label="tLive('quantLive.colSymbol')" width="100" />
         <el-table-column prop="interval" :label="tLive('quantLive.colInterval')" width="70" />
+        <el-table-column :label="tLive('quantLive.colMode')" width="110">
+          <template #default="{ row }">
+            <div>{{ row.mode === 'live' ? tLive('quantLive.modeLive') : tLive('quantLive.modePaper') }}</div>
+            <div class="text-xs" :class="row.mode === 'live' && row.dry_run === false ? 'text-red-500' : 'text-gray-500'">
+              {{ modeNatureText(row) }}
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="tLive('quantLive.colLeverage')" width="70">
           <template #default="{ row }">{{ formatLeverage(row.leverage) }}</template>
         </el-table-column>
@@ -153,15 +177,18 @@
         </el-table-column>
         <el-table-column :label="tLive('quantLive.colActions')" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button
-              v-hasPerm="perm('start')"
-              link
-              type="primary"
-              :disabled="row.status === 1"
-              @click="handleStart(row)"
-            >
-              {{ tLive('quantLive.btnStart') }}
-            </el-button>
+            <span v-hasPerm="needsRealPerm(row) ? ['module_quant:live:real'] : []" style="display: contents">
+              <el-button
+                v-hasPerm="perm('start')"
+                link
+                type="primary"
+                :disabled="row.status === 1 || needsRealPerm(row)"
+                :title="needsRealPerm(row) ? tLive('quantLive.realPermTip') : ''"
+                @click="handleStart(row)"
+              >
+                {{ tLive('quantLive.btnStart') }}
+              </el-button>
+            </span>
             <el-button
               v-hasPerm="perm('start')"
               link
@@ -171,15 +198,19 @@
             >
               {{ tLive('quantLive.btnStop') }}
             </el-button>
-            <el-button
-              v-hasPerm="perm('run')"
-              link
-              type="success"
-              :loading="tickingId === row.id"
-              @click="handleTick(row)"
-            >
-              {{ tLive('quantLive.btnRunOnce') }}
-            </el-button>
+            <span v-hasPerm="needsRealPerm(row) ? ['module_quant:live:real'] : []" style="display: contents">
+              <el-button
+                v-hasPerm="perm('run')"
+                link
+                type="success"
+                :loading="tickingId === row.id"
+                :disabled="needsRealPerm(row)"
+                :title="needsRealPerm(row) ? tLive('quantLive.realPermTip') : ''"
+                @click="handleTick(row)"
+              >
+                {{ tLive('quantLive.btnRunOnce') }}
+              </el-button>
+            </span>
             <el-button link @click="handleSelect(row)">{{ tLive('quantLive.btnDetail') }}</el-button>
             <el-button
               v-hasPerm="perm('update')"
@@ -189,14 +220,18 @@
             >
               {{ tLive('quantLive.btnEdit') }}
             </el-button>
-            <el-button
-              v-hasPerm="perm('update')"
-              link
-              type="danger"
-              @click="handleFlatten(row)"
-            >
-              {{ tLive('quantLive.btnFlatten') }}
-            </el-button>
+            <span v-hasPerm="needsRealPerm(row) ? ['module_quant:live:real'] : []" style="display: contents">
+              <el-button
+                v-hasPerm="perm('update')"
+                link
+                type="danger"
+                :disabled="needsRealPerm(row)"
+                :title="needsRealPerm(row) ? tLive('quantLive.realPermTip') : ''"
+                @click="handleFlatten(row)"
+              >
+                {{ tLive('quantLive.btnFlatten') }}
+              </el-button>
+            </span>
             <el-button
               v-hasPerm="perm('update')"
               link
@@ -217,6 +252,14 @@
           <el-button link @click="closeDetail">关闭</el-button>
         </div>
       </template>
+      <div class="flex items-center gap-3 mb-3 text-xs">
+        <span class="text-gray-500">{{ tLive('quantLive.colMode') }}：</span>
+        <span>{{ current.mode === 'live' ? tLive('quantLive.modeLive') : tLive('quantLive.modePaper') }}</span>
+        <span class="text-gray-500">{{ tLive('quantLive.colNature') }}：</span>
+        <span :class="current.mode === 'live' && current.dry_run === false ? 'text-red-500' : 'text-gray-600'">
+          {{ modeNatureText(current) }}{{ current.has_api_key ? '（已配置 API Key）' : '' }}
+        </span>
+      </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4" v-if="current.account">
         <div class="border rounded p-3">
           <div class="text-xs text-gray-500">账户净值</div>
@@ -301,6 +344,19 @@
           <el-switch v-model="editForm.dry_run" />
           <span class="ml-2 text-xs text-gray-500">{{ editForm.dry_run ? "模拟" : "真实下单" }}</span>
         </el-form-item>
+        <el-collapse v-if="mode === 'live'" style="width: 100%">
+          <el-collapse-item title="高级风控（账户级限额，0 表示不启用）" name="risk">
+            <el-form-item label="日亏损上限">
+              <el-input-number v-model="editForm.max_daily_loss" :min="0" :step="100" />
+            </el-form-item>
+            <el-form-item label="持仓名义额上限">
+              <el-input-number v-model="editForm.max_position_notional" :min="0" :step="1000" />
+            </el-form-item>
+            <el-form-item label="单笔名义额上限">
+              <el-input-number v-model="editForm.max_order_notional" :min="0" :step="1000" />
+            </el-form-item>
+          </el-collapse-item>
+        </el-collapse>
         <el-form-item label="备注">
           <el-input v-model="editForm.description" type="textarea" :rows="2" placeholder="备注" />
         </el-form-item>
@@ -389,6 +445,10 @@ const form = ref<QuantLiveStrategyForm>({
   api_secret: "",
   key_id: null,
   description: "",
+  // 账户级风控限额（L6）：默认 0 表示不启用
+  max_daily_loss: 0,
+  max_position_notional: 0,
+  max_order_notional: 0,
 });
 
 /** 密钥表下拉项（审计 L2）：实盘创建时可复用已登记密钥 */
@@ -459,6 +519,18 @@ const handleCreate = async () => {
     ElMessage.warning("请填写实例名称、策略和交易对");
     return;
   }
+  // 创建即开启真实交易时先二次确认，防止误建真单实例（对齐编辑切真单确认风格）
+  if (props.mode === "live" && form.value.mode === "live" && form.value.dry_run === false) {
+    try {
+      await ElMessageBox.confirm(
+        "将创建关闭 dry-run 的实盘实例，该实例启动/运行一次会使用真实资金下单，确认创建？",
+        "创建真实交易实例",
+        { type: "warning", confirmButtonText: "确认创建", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   creating.value = true;
   try {
     // 实盘真实下单走现货撮合，后端会强制 1 倍；这里提前收敛，避免库里存着用不上的杠杆值
@@ -476,6 +548,17 @@ const handleCreate = async () => {
 
 /** 实盘真实下单是否需要二次确认：仅 live 且关闭 dry-run 时。 */
 const needsRealTradeConfirm = (row: LiveRow): boolean => props.mode === "live" && row.dry_run === false;
+
+/**
+ * 真单实例是否需要额外真实交易权限（module_quant:live:real）。
+ * 后端 start/tick/flatten 强制校验；无权限时外层 v-hasPerm 会移除整个按钮容器，
+ * 这里仅用于给可见按钮附加 tooltip 与按行决定是否套权限门禁（审计 M19）。
+ */
+const needsRealPerm = (row: LiveRow): boolean => needsRealTradeConfirm(row);
+
+/** 运行性质文案：关闭 dry-run 的 live 实例为真实下单，其余为本地模拟。 */
+const modeNatureText = (row: LiveRow): string =>
+  row.mode === "live" && row.dry_run === false ? tLive("quantLive.natureReal") : tLive("quantLive.natureSim");
 
 const handleStart = async (row: LiveRow) => {
   if (needsRealTradeConfirm(row)) {
@@ -599,6 +682,9 @@ const handleEdit = (row: LiveRow) => {
     description: row.description ?? "",
     api_key: "",
     api_secret: "",
+    max_daily_loss: row.max_daily_loss ?? 0,
+    max_position_notional: row.max_position_notional ?? 0,
+    max_order_notional: row.max_order_notional ?? 0,
   };
   editVisible.value = true;
 };
