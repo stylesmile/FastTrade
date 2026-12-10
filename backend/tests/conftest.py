@@ -5,6 +5,7 @@
 - assert_route: 验证接口路由存在 (status_code != 404)
 """
 
+import atexit
 import os
 import sys
 import tempfile
@@ -26,7 +27,34 @@ from fastapi.testclient import TestClient
 # 测试库类型：默认 sqlite（开箱即跑）；设置 TEST_DB_TYPE=postgres 可切到真实 PostgreSQL
 # ——SQLite 与 PG 在类型/约束/迁移上的行为并不一致，涉及迁移或数据库特有语义时请在 PG 上验。
 _TEST_DB_TYPE = os.getenv("TEST_DB_TYPE", "sqlite").lower()
-_TEST_DB_PATH = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+# 测试库统一放 backend/.tem/，避免 tmp*.db 在 backend 根目录堆积（见 .gitignore 测试临时产物）
+_TEM_DIR = Path(__file__).parent.parent / ".tem"
+_TEM_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _cleanup_temp_db_files(*paths: Path) -> None:
+    """清理临时测试库及其 WAL/SHM 伴随文件，忽略已被删除或占用失败。"""
+    for p in paths:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                Path(str(p) + suffix).unlink(missing_ok=True)
+            except OSError:
+                pass  # 文件被其他进程占用时跳过，下次启动再清理
+
+
+# 启动时清理历史遗留的临时库（上次异常退出可能残留），避免 .tem 目录无限堆积
+_cleanup_temp_db_files(*_TEM_DIR.glob("tmp*.db"))
+
+_TEMP_DB_FILE = tempfile.NamedTemporaryFile(suffix=".db", dir=str(_TEM_DIR), delete=False)
+_TEST_DB_PATH = _TEMP_DB_FILE.name
+_TEMP_DB_FILE.close()  # 仅占位取路径；SQLAlchemy 引擎会自行建库连接
+
+
+@atexit.register
+def _cleanup_current_temp_db() -> None:
+    """进程退出时清理本次临时测试库及其 WAL/SHM 伴随文件。"""
+    _cleanup_temp_db_files(Path(_TEST_DB_PATH))
+
 
 if _TEST_DB_TYPE == "postgres":
     os.environ["DATABASE_TYPE"] = "postgres"
