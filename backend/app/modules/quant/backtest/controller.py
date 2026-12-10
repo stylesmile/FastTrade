@@ -13,8 +13,13 @@ from app.core.base_schema import AuthSchema  # 导入认证信息模型 | Import
 from app.core.dependencies import AuthPermission, db_getter, db_getter_autocommit  # 导入权限校验与数据库会话依赖 | Import permission and DB session dependencies
 from app.core.router_class import OperationLogRoute  # 导入带操作日志的自定义路由类 | Import the custom route class with operation logging
 
-from ..schema import QuantBacktestCreateSchema, QuantBacktestOutSchema, QuantOptimizeSchema  # 导入回测/优化请求响应模型 | Import backtest/optimize schemas
-from .service import create_backtests, delete_backtest, get_backtest, list_backtests, optimize_strategy  # 导入回测服务函数 | Import backtest service functions
+from ..schema import (  # 导入回测/优化/组合请求响应模型 | Import backtest/optimize/portfolio schemas
+    QuantBacktestCreateSchema,
+    QuantBacktestOutSchema,
+    QuantOptimizeSchema,
+    QuantPortfolioBacktestCreateSchema,
+)
+from .service import create_backtests, create_portfolio_backtest, delete_backtest, get_backtest, list_backtests, optimize_strategy  # 导入回测服务函数 | Import backtest service functions
 
 QuantBacktestRouter = APIRouter(route_class=OperationLogRoute, prefix="/backtest", tags=["量化-回测"])  # 创建回测路由器，带操作日志、前缀与标签 | Create the backtest router with logging, prefix and tags
 
@@ -46,6 +51,31 @@ async def run_quant_backtest_controller(  # 执行回测控制器 | Backtest exe
     failed = sum(1 for item in items if item.status == 2)  # 统计失败记录数 | Count failed records
     message = f"回测完成：{len(items) - failed} 成功" + (f"，{failed} 失败" if failed else "")  # 构造提示信息，含成功/失败数量 | Build the message with success/failure counts
     return SuccessResponse(data=[QuantBacktestOutSchema.model_validate(item) for item in items], msg=message)  # 把 ORM 对象转成响应模型并返回 | Convert ORM objects to response models and return
+
+
+@QuantBacktestRouter.post(  # 注册 POST 路由：执行组合回测 | Register POST route: run portfolio backtest
+    "/portfolio/run",  # 相对路径 | Relative path
+    summary="执行组合回测（按权重分配资金）",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[QuantBacktestOutSchema],  # 响应模型：单条组合记录 | Response model: one portfolio record
+)
+async def run_quant_portfolio_backtest_controller(
+    data: QuantPortfolioBacktestCreateSchema,  # 请求体：组合回测参数 | Request body: portfolio params
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:backtest:run"]))],  # 需 backtest:run 权限 | Requires run permission
+    db: Annotated[AsyncSession, Depends(db_getter_autocommit)],  # 数据库会话（service 自行分步提交）| DB session
+):
+    """按权重执行组合回测并返回组合记录 | Run a weighted portfolio backtest and return its record.
+
+    参数 | Args:
+        data (QuantPortfolioBacktestCreateSchema): 组合回测参数 | Portfolio params.
+        auth (AuthSchema): 当前用户信息 | Current user info.
+        db (AsyncSession): 数据库会话 | Database session.
+
+    返回 | Returns:
+        ResponseSchema: 包含组合回测记录的响应 | Response with the portfolio record.
+    """
+    record = await create_portfolio_backtest(data, db=db, auth=auth)  # 调用组合回测服务 | Call the portfolio service
+    message = "组合回测完成" if record.status == 1 else f"组合回测失败：{record.error}"  # 提示信息 | Response message
+    return SuccessResponse(data=QuantBacktestOutSchema.model_validate(record), msg=message)  # 转成响应模型并返回 | Convert and return
 
 
 @QuantBacktestRouter.post(  # 参数优化端点（对齐 vnpy cta_backtester）| Parameter optimization endpoint

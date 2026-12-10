@@ -12,10 +12,11 @@ from app.core.exceptions import CustomException  # 导入业务异常类 | Impor
 from ..data.service import get_dataset, resolve_dataset_csv  # 导入数据集查询与 CSV 路径解析函数 | Import dataset lookup and CSV path resolution helpers
 from ..execution.exchange import symbol_rules  # 导入交易对规则查询（带缓存，与实盘同源）| Import cached venue rules (same source as live)
 from ..model import QuantBacktestModel  # 导入回测记录 ORM 模型 | Import the backtest record ORM model
-from ..schema import QuantBacktestCreateSchema, QuantOptimizeSchema  # 导入回测/优化参数模型 | Import backtest and optimize schemas
+from ..schema import QuantBacktestCreateSchema, QuantOptimizeSchema, QuantPortfolioBacktestCreateSchema  # 导入回测/优化/组合参数模型 | Import backtest, optimize and portfolio schemas
 from ..strategy.loader import load_strategy  # 导入策略动态加载函数 | Import the strategy dynamic loader
 from .engine import load_candles_with_meta, run_backtest  # 导入 K 线加载（带去重元数据）与回测执行函数 | Import candle loading with dedup meta and backtest runner
 from .optimizer import optimize_parameters  # 导入参数寻优函数 | Import parameter optimizer
+from .portfolio import merge_equity_curves, summarize_portfolio  # 导入组合净值合并与摘要纯函数 | Import portfolio merge and summary helpers
 
 
 def backtest_venue_kwargs(rules: dict) -> dict[str, float]:
@@ -168,6 +169,91 @@ async def create_backtests(
         results.append(obj)  # 加入结果列表 | Append to results
 
     return results  # 返回所有数据集的回测记录 | Return all backtest records
+
+
+async def create_portfolio_backtest(
+    params: QuantPortfolioBacktestCreateSchema,
+    *,
+    db: AsyncSession,
+    auth: AuthSchema | None = None,
+) -> QuantBacktestModel:
+    """按权重把总资金拆分给各数据集分别回测，再合并净值写一条组合记录。
+
+    任一成员失败即写一条失败组合记录（status=2，error 汇总失败原因），不合并曲线；
+    全部成功则合并净值曲线、计算摘要，并在 result 中记录成员 backtest_id 引用。
+    复用 ``create_backtests`` 保持与单数据集回测一致的口径。
+
+    参数:
+        params: 组合回测参数，含 dataset_ids 与一一对应的 weights | Portfolio params.
+        db: 异步数据库会话 | Async DB session.
+        auth: 当前用户，用于审计字段 | Current user for audit fields.
+
+    返回:
+        QuantBacktestModel: 组合回测记录（成功或失败）| Portfolio backtest record.
+    """
+    user_id = getattr(getattr(auth, "user", None), "id", None)  # 审计创建人 | Audit creator
+    members: list[QuantBacktestModel] = []  # 成员回测记录 | Member records
+    for dataset_id, weight in zip(params.dataset_ids, params.weights, strict=False):  # 逐成员构造单数据集请求 | Build per-member request
+        member_params = QuantBacktestCreateSchema(  # 复用普通回测参数模型 | Reuse standard schema
+            dataset_ids=[dataset_id],  # 单数据集 | Single dataset
+            strategy_name=params.strategy_name,  # 同策略 | Same strategy
+            initial_cash=float(params.initial_cash) * float(weight),  # 按权重分配资金 | Weighted capital
+            fee_rate=params.fee_rate,  # 手续费率 | Fee rate
+            slippage=params.slippage,  # 滑点 | Slippage
+            leverage=params.leverage,  # 杠杆 | Leverage
+            final_fill_basis=params.final_fill_basis,  # 末根口径 | Final fill basis
+            funding_rate=params.funding_rate,  # 资金费率 | Funding rate
+            funding_interval_hours=params.funding_interval_hours,  # 结算周期 | Funding interval
+            description=params.description,  # 备注 | Description
+            name=f"{params.name or '组合'}_w{weight:g}_{dataset_id}",  # 名称带权重便于区分 | Name carries weight
+        )  # 成员请求构造结束 | End of member request
+        created = await create_backtests(member_params, db=db, auth=auth)  # 复用现有回测实现 | Reuse existing backtest runner
+        if created:  # 正常情况下会返回一条 | Normally one record
+            members.append(created[0])  # 收集成员记录 | Collect member record
+
+    failed = [item for item in members if item.status == 2]  # 失败成员 | Failed members
+    record = QuantBacktestModel(  # 组合记录 | Portfolio record
+        name=f"{params.name or '组合回测'}_PORTFOLIO",  # 组合名称 | Portfolio name
+        strategy_name=params.strategy_name,  # 策略类名 | Strategy name
+        symbol="PORTFOLIO",  # 组合标记 | Portfolio marker
+        interval="MIX",  # 混合周期标记 | Mixed interval marker
+        market="spot",  # 默认现货口径 | Default spot market
+        initial_cash=params.initial_cash,  # 组合总资金 | Total capital
+        fee_rate=params.fee_rate,  # 手续费率 | Fee rate
+        leverage=params.leverage,  # 杠杆 | Leverage
+        status=2 if failed else 0,  # 有失败则失败，否则运行中 | Failed if any member failed
+        started_time=_naive_utc(),  # 开始时间 | Start time
+        description=params.description,  # 备注 | Description
+        created_id=user_id,  # 审计创建人 | Audit creator
+    )  # 组合记录构造结束 | End of record construction
+    db.add(record)  # 加入会话 | Add to session
+
+    if failed:  # 任一成员失败 | Any member failed
+        record.status = 2  # 标记失败 | Mark failed
+        record.error = "；".join(f"成员 {item.id} 失败：{item.error}" for item in failed)  # 汇总失败原因 | Aggregate errors
+    else:  # 全部成功 | All succeeded
+        components = [  # 成员结果列表 | Member results
+            {"initial_cash": item.initial_cash, "equity_curve": (item.result or {}).get("equity_curve") or []}
+            for item in members
+        ]  # 组件结束 | End of components
+        curve = merge_equity_curves(components, params.weights, float(params.initial_cash))  # 合并净值 | Merge curves
+        summary = summarize_portfolio(curve, float(params.initial_cash), interval="MIX")  # 摘要 | Summarize
+        record.status = 1  # 标记成功 | Mark success
+        record.result = {  # 组合结果 JSON | Portfolio result JSON
+            **summary,  # 摘要指标 | Summary metrics
+            "equity_curve": curve,  # 合并净值曲线 | Merged equity curve
+            "total_cash": params.initial_cash,  # 总资金 | Total cash
+            "weights": params.weights,  # 权重 | Weights
+            "members": [  # 成员引用 | Member references
+                {"dataset_id": dataset_id, "backtest_id": item.id, "weight": weight}
+                for dataset_id, item, weight in zip(params.dataset_ids, members, params.weights, strict=False)
+            ],  # 成员结束 | End of members
+        }  # 结果结束 | End of result
+        record.error = None  # 清空错误 | Clear error
+    record.finished_time = _naive_utc()  # 结束时间 | Finish time
+    await db.commit()  # 提交组合记录 | Commit portfolio record
+    await db.refresh(record)  # 刷新主键等数据库字段 | Refresh generated fields
+    return record  # 返回组合记录 | Return portfolio record
 
 
 async def create_backtest(

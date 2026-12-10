@@ -243,6 +243,29 @@ class QuantBacktestCreateSchema(BaseModel):
         return self  # 返回模型自身 | Return the model itself
 
 
+class QuantPortfolioBacktestCreateSchema(QuantBacktestCreateSchema):
+    """组合回测参数：在普通回测参数上追加各成员资金权重。
+
+    权重列表长度须与 dataset_ids 一致、全部为正且和为 1（容差 1e-6）；
+    实际分配给成员的初始资金为 initial_cash * weight。
+    """
+
+    weights: list[float] = Field(description="各数据集资金权重，长度与 dataset_ids 一致，全部>0且和为1")  # 成员权重 | Member weights
+
+    @model_validator(mode="after")
+    def validate_weights(self) -> "QuantPortfolioBacktestCreateSchema":
+        """校验权重与数据集一一对应、为正且归一。"""
+        ids = self.dataset_ids or []  # 规范化后的数据集 ID | Normalized dataset ids
+        weights = self.weights or []  # 权重列表 | Weight list
+        if len(weights) != len(ids):  # 一一对应 | One-to-one mapping
+            raise ValueError("权重数量必须与数据集数量一致")
+        if any((not isinstance(w, (int, float)) or w <= 0) for w in weights):  # 全部为正 | All positive
+            raise ValueError("权重必须全部大于 0")
+        if abs(sum(weights) - 1.0) > 1e-6:  # 归一化容差 | Normalization tolerance
+            raise ValueError("权重之和必须约等于 1")
+        return self  # 返回自身 | Return self
+
+
 class QuantBacktestOutSchema(BaseModel):
     """回测记录响应模型 | Backtest record response schema."""
 
