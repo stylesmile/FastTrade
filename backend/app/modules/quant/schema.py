@@ -92,6 +92,9 @@ class QuantDataDownloadSchema(QuantIntervalValidatorMixin):
     market: Literal["spot", "futures"] = Field(default="spot", description="市场：spot-现货，futures-U 本位合约")  # 市场类型 | Market type
     limit: int = Field(default=1000, ge=100, le=1000, description="REST 单次请求条数，币安上限 1000")  # REST 单次请求条数，100~1000 | Rows per REST request, 100~1000
     erase: bool = Field(default=False, description="清空本地已有数据后重新写入")  # 是否清空已有数据再写入 | Whether to erase existing data before writing
+    # 断点续传：从已有 CSV 的最大时间戳（回退一根）增量拉取，失败不破坏原文件（靠原子写）。
+    # erase=True 时续传失效（先清空再全量重拉）；默认关闭保持历史口径。
+    resume: bool = Field(default=False, description="从已有 CSV 水位断点续传（erase 时失效）")  # 断点续传开关 | Resume from existing CSV watermark
     fill_recent: bool = Field(default=True, description="归档方式是否用公开镜像补齐最近数据")  # 归档方式是否用镜像补齐最近数据 | Whether to fill recent data via mirror in archive mode
     description: str | None = Field(default=None, description="数据集备注")  # 数据集备注 | Dataset description
 

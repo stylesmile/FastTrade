@@ -20,6 +20,7 @@ from ..schema import (  # 导入请求/响应模型 | Import request/response sc
 from .service import (  # 导入数据服务函数 | Import data service functions
     download_binance_data,  # 下载币安数据 | Download Binance data
     get_dataset,  # 查询单个数据集 | Get a dataset
+    get_download_watermark,  # 查询下载水位（断点续传进度）| Query download watermark
     import_local_csv,  # 导入本地 CSV | Import local CSV
     list_datasets,  # 查询数据集列表 | List datasets
     list_local_csv_files,  # 列出本地 CSV 文件 | List local CSV files
@@ -128,6 +129,22 @@ async def get_quant_candles_controller(  # 查询 K 线控制器 | Candles contr
     """
     result = await read_dataset_candles(db, dataset_id, limit=limit, tail=tail)  # 调用服务读取 K 线 | Call the service to read candles
     return SuccessResponse(data=QuantCandlesOutSchema.model_validate(result), msg="查询成功")  # 转换并返回 | Convert and return
+
+
+@QuantDataRouter.get(  # 注册 GET 路由：查询下载水位 | Register GET route: download watermark
+    "/watermark",  # 相对路径 | Relative path
+    summary="查询数据集下载水位（断点续传进度）",  # 接口摘要 | Endpoint summary
+    response_model=ResponseSchema[dict],  # 响应模型：通用字典 | Response model: generic dict
+)  # 装饰器结束 | End of decorator
+async def get_download_watermark_controller(  # 查询下载水位控制器 | Watermark controller
+    symbol: Annotated[str, Query(description="交易对")],  # 交易对 | Trading pair
+    interval: Annotated[str, Query(description="K线周期")],  # K 线周期 | Candle interval
+    market: Annotated[str, Query(description="市场：spot/futures")] = "spot",  # 市场类型 | Market type
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_quant:data:query"]))] = None,  # 认证信息，需 data:query 权限 | Auth info
+):
+    """查询已有 CSV 的最大时间戳与累计根数，供前端展示续传进度。"""
+    result = get_download_watermark(symbol=symbol, interval=interval, market=market)  # 查询水位 | Query watermark
+    return SuccessResponse(data=result, msg="查询成功")  # 返回结果 | Return result
 
 
 @QuantDataRouter.post(  # 注册 POST 路由：下载数据 | Register POST route: download data

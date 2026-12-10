@@ -58,6 +58,9 @@
             style="width: 140px"
           />
         </el-form-item>
+        <el-form-item label="断点续传">
+          <el-switch v-model="downloadForm.resume" />
+        </el-form-item>
         <el-form-item label="清空重下">
           <el-switch v-model="downloadForm.erase" />
         </el-form-item>
@@ -71,10 +74,20 @@
       <div class="text-xs text-gray-500">
         归档方式按整月/日 ZIP 下载，历史可回溯至币种上市；归档有约 2 天延迟，默认自动用公开镜像补齐近端数据。
       </div>
+      <div class="mt-2 text-xs text-gray-500">{{ watermarkText }}</div>
+      <!-- 下载期间用 indeterminate 进度条反映水位根数增长，不显示百分比 -->
+      <el-progress
+        v-if="downloadLoading"
+        class="mt-2"
+        :percentage="50"
+        :indeterminate="true"
+        :format="() => watermarkText"
+      />
       <div v-if="lastResult" class="mt-2 text-sm text-gray-600">
         已写入 <code>{{ lastResult.file_path }}</code>，本次新增 {{ lastResult.downloaded }} 根，合计
         {{ lastResult.row_count }} 根 K 线。
         <span v-if="lastResult.source === 'archive'">（归档文件 {{ lastResult.archive_files ?? 0 }} 个）</span>
+        <span v-if="lastResult.resumed">（已从 {{ lastResult.resume_start }} 断点续传）</span>
         <div v-if="lastResult.warnings?.length" class="text-orange-500">
           {{ lastResult.warnings.join("；") }}
         </div>
@@ -152,7 +165,9 @@ import QuantDataAPI, {
   type QuantDownloadResult,
   type QuantDownloadForm,
   type QuantLocalFile,
+  type QuantWatermark,
 } from "@api/module_quant/data.ts";
+import { formatWatermarkText } from "@utils/quantResume.ts";
 
 const intervals = QUANT_INTERVALS;
 
@@ -163,6 +178,7 @@ const downloadForm = ref<QuantDownloadForm>({
   market: "spot",
   start_time: "",
   end_time: "",
+  resume: false,
   limit: 1000,
   description: "",
 });
@@ -184,6 +200,10 @@ const importForm = ref({ file_path: "", symbol: "BTC/USDT", interval: "1h", sour
 const datasets = ref<QuantDatasetTable[]>([]);
 const localFiles = ref<QuantLocalFile[]>([]);
 const lastResult = ref<QuantDownloadResult | null>(null);
+const watermark = ref<QuantWatermark | null>(null);
+/** 水位展示文案（无水位/下载期间随轮询刷新） */
+const watermarkText = computed(() => formatWatermarkText(watermark.value));
+let watermarkTimer: number | null = null;
 const downloadLoading = ref(false);
 const importLoading = ref(false);
 const listLoading = ref(false);
@@ -203,6 +223,20 @@ const fetchDatasets = async () => {
     datasets.value = res?.data ?? [];
   } finally {
     listLoading.value = false;
+  }
+};
+
+/** 查询当前交易对/周期/市场的下载水位，供续传提示与下载进度展示。 */
+const fetchWatermark = async () => {
+  try {
+    const { data: res } = await QuantDataAPI.watermark({
+      symbol: downloadForm.value.symbol,
+      interval: downloadForm.value.interval,
+      market: downloadForm.value.market,
+    });
+    watermark.value = res?.data ?? null;
+  } catch {
+    // 水位查询失败不影响下载主流程，仅保持上一次展示
   }
 };
 
@@ -231,6 +265,8 @@ watch(
 /** 提交下载任务。 */
 const handleDownload = async () => {
   downloadLoading.value = true;
+  // 下载开始时启动每 2s 的水位轮询，进度条随根数增长更新
+  watermarkTimer = window.setInterval(() => void fetchWatermark(), 2000);
   try {
     const { data: res } = await QuantDataAPI.download({
       symbol: downloadForm.value.symbol,
@@ -241,6 +277,7 @@ const handleDownload = async () => {
       end_time: downloadForm.value.end_time || undefined,
       days: downloadForm.value.days || undefined,
       erase: downloadForm.value.erase,
+      resume: downloadForm.value.resume,
       limit: downloadForm.value.limit,
       description: downloadForm.value.description || undefined,
     });
@@ -252,6 +289,12 @@ const handleDownload = async () => {
     ElMessage.error(extractApiErrorMessage(err, "下载失败，请稍后重试"));
   } finally {
     downloadLoading.value = false;
+    // 下载结束清理轮询并刷新最终水位（成功/失败都刷新）
+    if (watermarkTimer != null) {
+      window.clearInterval(watermarkTimer);
+      watermarkTimer = null;
+    }
+    await fetchWatermark();
   }
 };
 
@@ -276,6 +319,7 @@ const handleImport = async () => {
 onMounted(() => {
   void fetchDatasets();
   void fetchFiles();
+  void fetchWatermark();
 });
 </script>
 

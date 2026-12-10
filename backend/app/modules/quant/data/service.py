@@ -28,7 +28,13 @@ ImportUtil.find_models(MappedBase)  # 扫描并注册所有 ORM 模型 | Scan an
 
 from ..model import QuantDatasetModel  # 导入数据集 ORM 模型（放在模型注册之后）| Import the dataset ORM model (after model registration)
 from ..schema import QuantDataDownloadSchema, QuantDataImportSchema  # 导入下载与导入参数模型 | Import download and import schemas
-from .binance_download import fetch_rows, merge_rows, ms_to_datetime, now_ms  # 导入下载底层函数 | Import low-level download helpers
+from .binance_download import (  # 导入下载底层函数（含周期毫秒换算，供断点续传回退一根）| Import low-level download helpers incl. interval-to-ms for resume
+    fetch_rows,
+    merge_rows,
+    ms_to_datetime,
+    now_ms,
+    timeframe_to_ms,
+)
 from .quality import check_data_quality  # 导入数据质量检查 | Import data-quality check
 
 # CSV 标准列：与 freqtrade OHLCV 约定一致 | Standard CSV columns, consistent with freqtrade's OHLCV convention
@@ -257,6 +263,57 @@ async def upsert_dataset(  # 新增或更新数据集元数据 | Create or updat
     return obj  # 返回数据集对象 | Return the dataset object
 
 
+def _csv_watermark_ms(path: Path) -> int | None:
+    """读取已有 CSV 的最大时间戳（毫秒），作为断点续传水位。
+
+    日期由 `ms_to_datetime().isoformat()` 生成（带 +00:00 时区），字典序与时间序一致，
+    直接取最大字符串即可。文件不存在、无有效行或日期格式非法时返回 None（从头下载）。
+
+    参数:
+        path: 目标 CSV 路径 | Target CSV path.
+
+    返回:
+        int | None: 最大时间戳（毫秒）；无水位时 None | Watermark in ms or None.
+    """
+    try:  # 日期格式异常不应阻断续传判断 | Malformed dates must not block resume
+        rows = _read_csv_rows(path)  # 复用标准读取与校验 | Reuse validated reader
+    except CustomException:  # 脏 CSV 视为无水位 | Treat a dirty CSV as no watermark
+        return None
+    dates = [str(row.get("date") or "") for row in rows if row.get("date")]  # 有效日期列表 | Valid date strings
+    if not dates:  # 空文件 | Empty file
+        return None
+    try:  # 解析最大日期 | Parse the latest date
+        latest = max(dates)  # 字典序最大即时间最新 | Lexicographic max equals latest for ISO strings
+        return int(datetime.fromisoformat(latest.replace("Z", "+00:00")).timestamp() * 1000)
+    except (ValueError, OverflowError):  # 格式非法 | Invalid format
+        return None
+
+
+def _resume_start_ms(*, watermark_ms: int | None, requested_start_ms: int, end_ms: int, interval: str) -> int:
+    """按水位计算续传起点：水位回退一根，且不早于用户请求起点。
+
+    回退一根是为了避免漏掉边界 K 线（水位那根可能未完整写入）；水位不存在、
+    水位已越过结束时间或落在归档延迟窗（由调用方判定）时，调用方应回退到原起点。
+    本函数只做"水位 - 一根"与"不早于用户起点"的夹紧。
+
+    参数:
+        watermark_ms: 已有 CSV 最大时间戳（毫秒），None 表示无水位 | Watermark ms.
+        requested_start_ms: 用户请求起始时间（毫秒）| Requested start ms.
+        end_ms: 请求结束时间（毫秒）| Request end ms.
+        interval: K 线周期，用于回退一根 | Candle interval.
+
+    返回:
+        int: 续传起点（毫秒）| Resume start in ms.
+    """
+    if watermark_ms is None or watermark_ms <= requested_start_ms:  # 无水位或水位早于用户起点 | No watermark or before request
+        return requested_start_ms  # 不向前扩大范围 | Never extend earlier than requested
+    if watermark_ms >= end_ms:  # 水位已覆盖到结束 | Already covered through end
+        return requested_start_ms  # 回退原起点（交给调用方决定是否跳过下载）| Fall back to original start
+    step = max(1, int(timeframe_to_ms(interval)))  # 一根 K 线的毫秒数 | One candle in ms
+    resume = watermark_ms - step  # 回退一根 | Step back one candle
+    return max(requested_start_ms, resume)  # 不早于用户起点 | Clamp to requested start
+
+
 async def download_binance_data(  # 从币安下载 K 线并落库 | Download candles from Binance and persist
     params: QuantDataDownloadSchema,  # 下载参数 | Download parameters
     *,  # 之后的参数必须关键字传参 | Following arguments are keyword-only
@@ -291,6 +348,22 @@ async def download_binance_data(  # 从币安下载 K 线并落库 | Download ca
     if start_ms >= end_ms:  # 起始不早于结束，范围非法 | Start not before end, invalid range
         raise CustomException(msg="起始时间必须早于结束时间")  # 抛业务异常 | Raise a business exception
 
+    # 断点续传：读取已有 CSV 水位，按"水位回退一根"计算增量起点；erase 时失效。
+    # 失败不破坏原文件：只在 fetch_rows 成功后才调用原子写 _write_csv_rows。
+    # Resume: derive an incremental start from the existing CSV watermark, one candle back.
+    target_path = _download_target_path(symbol, interval, params.market)  # 目标 CSV 路径 | Target CSV path
+    resumed = False  # 本次是否真的续传 | Whether this run actually resumed
+    resume_start: int | None = None  # 续传起点（毫秒）| Resume start ms
+    if params.resume and not params.erase:  # 续传开启且未清空 | Resume enabled and not erasing
+        watermark = _csv_watermark_ms(target_path)  # 读取水位 | Read watermark
+        start_candidate = _resume_start_ms(
+            watermark_ms=watermark, requested_start_ms=start_ms, end_ms=end_ms, interval=interval,
+        )
+        if start_candidate > start_ms:  # 水位确实推进了起点 | Watermark advanced the start
+            resumed = True  # 标记续传 | Mark as resumed
+            resume_start = start_candidate  # 记录起点 | Record start
+            start_ms = start_candidate  # 用增量起点下载 | Download from incremental start
+
     fetched = await fetch_rows(  # 调用底层下载函数拉取数据 | Call the low-level downloader to fetch rows
         source=params.source,  # 下载源 | Download source
         market=params.market,  # 市场类型 | Market type
@@ -302,7 +375,7 @@ async def download_binance_data(  # 从币安下载 K 线并落库 | Download ca
         fill_recent=params.fill_recent,  # 是否补齐最近数据 | Whether to fill recent data
     )  # 下载结束 | End of fetch
 
-    file_path = _download_target_path(symbol, interval, params.market)  # 计算目标 CSV 路径 | Compute the target CSV path
+    file_path = target_path  # 复用前面为水位计算的目标路径 | Reuse the path resolved for the watermark
     existing = [] if params.erase else _read_csv_rows(file_path)  # 按 erase 决定清空还是读取已有数据 | Clear or read existing rows based on erase
     merged = merge_rows(existing, fetched.rows)  # 合并新旧数据（去重排序）| Merge old and new rows (dedupe and sort)
     _write_csv_rows(file_path, merged)  # 写回 CSV | Write back to CSV
@@ -336,8 +409,32 @@ async def download_binance_data(  # 从币安下载 K 线并落库 | Download ca
         "archive_files": fetched.archive_files,  # 归档文件列表 | Archive file list
         "missing_periods": fetched.missing_periods,  # 缺失时间段 | Missing periods
         "warnings": fetched.warnings,  # 警告信息 | Warnings
+        "resumed": resumed,  # 本次是否从水位续传 | Whether this run resumed from a watermark
+        "resume_start": ms_to_datetime(resume_start).isoformat() if resume_start is not None else None,  # 续传起点 | Resume start date
         "data_quality": check_data_quality(merged, interval=interval),  # 数据质量报告（脏数据下载即见）| Data-quality report at download time
     }  # 结果摘要结束 | End of summary
+
+
+def get_download_watermark(*, symbol: str, interval: str, market: str = "spot") -> dict[str, Any]:
+    """查询某交易对/周期/市场已有 CSV 的下载水位与累计根数（供前端进度展示）。
+
+    参数:
+        symbol: 交易对 | Trading pair.
+        interval: K 线周期 | Candle interval.
+        market: spot/futures | Market type.
+
+    返回:
+        dict: symbol/interval/watermark_date/row_count；无数据时 watermark_date 为空串 | Watermark summary.
+    """
+    path = _download_target_path(symbol, interval, market)  # 目标路径 | Target path
+    rows = _read_csv_rows(path)  # 读取已有行 | Read existing rows
+    watermark = _csv_watermark_ms(path)  # 读水位 | Read watermark
+    return {
+        "symbol": symbol,  # 交易对 | Symbol
+        "interval": interval,  # 周期 | Interval
+        "watermark_date": ms_to_datetime(watermark).isoformat() if watermark is not None else "",  # 水位日期 | Watermark date
+        "row_count": len(rows),  # 累计根数 | Cumulative row count
+    }
 
 
 def _download_target_path(symbol: str, interval: str, market: str) -> Path:

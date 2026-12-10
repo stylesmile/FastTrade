@@ -39,6 +39,15 @@ export const QuantDataAPI = {
     });
   },
 
+  /** 查询数据集下载水位（断点续传） */
+  watermark(params: QuantWatermarkQuery) {
+    return request<ApiResponse<QuantWatermark>>({
+      url: `${API_PATH}/watermark`,
+      method: "get",
+      params,
+    });
+  },
+
   /** 导入本地 CSV */
   importCsv(body: QuantImportForm) {
     return request<ApiResponse<QuantImportResult>>({
@@ -115,6 +124,23 @@ export interface QuantDownloadForm {
   fill_recent?: boolean;
   limit?: number;
   description?: string;
+  /** 是否从已有水位断点续传（默认 false） */
+  resume?: boolean;
+}
+
+/** 查询下载水位的参数（与下载表单的交易对/周期/市场一致）。 */
+export interface QuantWatermarkQuery {
+  symbol: string;
+  interval: string;
+  market?: "spot" | "futures";
+}
+
+/** 下载水位：已覆盖到的日期与累计根数。 */
+export interface QuantWatermark {
+  symbol: string;
+  interval: string;
+  watermark_date: string;
+  row_count: number;
 }
 
 export interface QuantImportForm {
@@ -139,6 +165,10 @@ export interface QuantDownloadResult {
   requests?: number;
   archive_files?: number;
   warnings?: string[];
+  /** 本次是否真的从水位续传 */
+  resumed?: boolean;
+  /** 续传起点日期 */
+  resume_start?: string;
 }
 
 export type QuantImportResult = QuantDownloadResult & { imported: number };
