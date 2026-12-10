@@ -242,6 +242,8 @@ def import_csv_command(
     symbol: Annotated[str, typer.Option("--symbol", "-s", help="交易对，如 BTC/USDT")],  # 交易对参数，必填 | Symbol parameter, required
     interval: Annotated[str, typer.Option("--interval", "-i", help="周期，如 1h")],  # K 线周期参数，必填 | Kline interval parameter, required
     source: Annotated[str, typer.Option("--source", help="来源标识")] = "local",  # 来源标识参数，默认 local | Source identifier parameter, defaults to local
+    market: Annotated[str, typer.Option("--market", help="市场：spot-现货，futures-合约")] = "spot",  # 市场参数，与 schema 对齐 | Market param, aligned with schema
+    description: Annotated[str | None, typer.Option("--description", help="数据集备注")] = None,  # 数据集备注，可空 | Dataset description, optional
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境参数，默认 dev | Environment parameter, defaults to dev
 ) -> None:
     """导入本地 CSV | Import a local CSV.
@@ -253,6 +255,8 @@ def import_csv_command(
         symbol: 交易对 | Trading symbol.
         interval: K 线周期 | Kline interval.
         source: 来源标识，默认 local | Source identifier, defaults to local.
+        market: 市场 spot/futures，默认 spot | Market spot/futures, defaults to spot.
+        description: 数据集备注，可空 | Dataset description, optional.
         env: 运行环境 | Runtime environment.
 
     返回 / Returns:
@@ -265,7 +269,14 @@ def import_csv_command(
     from app.modules.quant.data.service import import_local_csv  # 延迟导入本地 CSV 导入服务 | Lazily import the local CSV import service
     from app.modules.quant.schema import QuantDataImportSchema  # 延迟导入导入参数模型 | Lazily import the import parameter schema
 
-    params = QuantDataImportSchema(file_path=file_path, symbol=symbol, interval=interval, source=source)  # 构造导入参数模型 | Build the import parameter model
+    params = QuantDataImportSchema(  # 构造导入参数模型 | Build the import parameter model
+        file_path=file_path,  # CSV 路径 | CSV path
+        symbol=symbol,  # 交易对 | Symbol
+        interval=interval,  # 周期 | Interval
+        source=source,  # 来源标识 | Source tag
+        market=market,  # 市场 | Market
+        description=description,  # 数据集备注 | Dataset description
+    )  # 导入参数模型构造结束 | End of import parameter model construction
 
     async def _run() -> dict:
         """在异步会话中执行导入 | Execute the import inside an async session.
@@ -293,6 +304,10 @@ def backtest_command(
     initial_cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 10000.0,  # 初始资金参数，默认 10000.0 | Initial cash parameter, defaults to 10000.0
     fee_rate: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.001,  # 单边手续费率参数，默认 0.001 | One-way fee rate parameter, defaults to 0.001
     slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0,  # 滑点比例参数，默认 0.0 | Slippage ratio parameter, defaults to 0.0
+    final_fill_basis: Annotated[str, typer.Option("--final-fill-basis", help="末根成交口径：skip-放弃，close-按收盘撮合")] = "skip",  # 末根口径，与 API 默认对齐 | Final-bar basis, aligned with API default
+    funding_rate: Annotated[float, typer.Option("--funding-rate", help="资金费率，0=不结算")] = 0.0,  # 资金费率，与 API 默认对齐 | Funding rate, aligned with API default
+    funding_interval_hours: Annotated[float, typer.Option("--funding-interval", help="资金费结算周期小时")] = 8.0,  # 结算周期，与 API 默认对齐 | Funding interval, aligned with API default
+    dataset_ids: Annotated[list[int] | None, typer.Option("--dataset-ids", help="额外数据集ID（可多选，与 --dataset 合并）")] = None,  # 多数据集 ID，可空 | Additional dataset IDs, optional
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境参数，默认 dev | Environment parameter, defaults to dev
 ) -> None:
     """执行回测并打印结果摘要 | Run a backtest and print the result summary.
@@ -305,6 +320,10 @@ def backtest_command(
         initial_cash: 初始资金，默认 10000.0 | Initial cash, defaults to 10000.0.
         fee_rate: 单边手续费率，默认 0.001 | One-way fee rate, defaults to 0.001.
         slippage: 滑点比例，默认 0.0 | Slippage ratio, defaults to 0.0.
+        final_fill_basis: 末根成交口径，默认 skip | Final-bar fill basis, defaults to skip.
+        funding_rate: 资金费率，默认 0 | Funding rate, defaults to 0.
+        funding_interval_hours: 资金费周期小时，默认 8 | Funding interval hours, defaults to 8.
+        dataset_ids: 额外数据集 ID，可多选 | Additional dataset IDs, multiple allowed.
         env: 运行环境 | Runtime environment.
 
     返回 / Returns:
@@ -323,6 +342,10 @@ def backtest_command(
         initial_cash=initial_cash,  # 传入初始资金 | Pass the initial cash
         fee_rate=fee_rate,  # 传入手续费率 | Pass the fee rate
         slippage=slippage,  # 传入滑点比例 | Pass the slippage ratio
+        dataset_ids=list(dataset_ids or []),  # 透传额外数据集 ID（与 dataset_id 合并去重由 schema 完成）| Pass through extra dataset IDs
+        final_fill_basis=final_fill_basis,  # 透传末根口径 | Pass final-bar basis
+        funding_rate=funding_rate,  # 透传资金费率 | Pass funding rate
+        funding_interval_hours=funding_interval_hours,  # 透传结算周期 | Pass funding interval
         name=f"CLI-{strategy}-{dataset_id}",  # 自动生成回测名称 | Auto-generate the backtest name
     )  # 回测创建参数模型构造结束 | End of backtest parameter model construction
 
@@ -356,10 +379,14 @@ def run_command(
     days: Annotated[int, typer.Option("--days", help="下载最近 N 天")] = 365,  # 天数 | days
     start: Annotated[str | None, typer.Option("--start", help="起始日期 YYYY-MM-DD（与 --days 二选一）")] = None,  # 起始 | start
     end: Annotated[str | None, typer.Option("--end", help="结束日期 YYYY-MM-DD")] = None,  # 结束 | end
-    leverage: Annotated[float, typer.Option("--leverage", help="杠杆倍数，现货强制 1")] = 10.0,  # 杠杆 | leverage
+    leverage: Annotated[float, typer.Option("--leverage", help="杠杆倍数，现货强制 1")] = 1.0,  # 杠杆，对齐 API schema 默认 1 倍 | Leverage, aligned with API default 1.0
     cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 10000.0,  # 初始资金 | cash
     fee: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.001,  # 手续费 | fee
     slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0005,  # 滑点 | slippage
+    final_fill_basis: Annotated[str, typer.Option("--final-fill-basis", help="末根成交口径：skip-放弃，close-按收盘撮合")] = "skip",  # 末根口径，与 API 默认对齐 | Final-bar basis
+    funding_rate: Annotated[float, typer.Option("--funding-rate", help="资金费率，0=不结算")] = 0.0,  # 资金费率 | Funding rate
+    funding_interval_hours: Annotated[float, typer.Option("--funding-interval", help="资金费结算周期小时")] = 8.0,  # 结算周期 | Funding interval
+    dataset_ids: Annotated[list[int] | None, typer.Option("--dataset-ids", help="额外数据集ID（下载所得数据集之外的多选）")] = None,  # 多数据集 ID，可空 | Additional dataset IDs, optional
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 环境 | env
 ) -> None:
     """命令行一步下载并回测：下载 K 线、登记数据集、按策略执行回测并打印摘要。
@@ -374,8 +401,12 @@ def run_command(
         source: 下载方式 | Download source.
         days: 下载最近 N 天 | Download last N days.
         start/end: 显式起止日期，提供 start 时优先于 days | Explicit date range.
-        leverage: 杠杆倍数 | Leverage.
+        leverage: 杠杆倍数，默认 1（与 API 对齐）| Leverage, defaults to 1 (aligned with API).
         cash/fee/slippage: 回测账户与成本参数 | Backtest account and cost params.
+        final_fill_basis: 末根成交口径，默认 skip | Final-bar fill basis, defaults to skip.
+        funding_rate: 资金费率，默认 0 | Funding rate, defaults to 0.
+        funding_interval_hours: 资金费周期小时，默认 8 | Funding interval hours, defaults to 8.
+        dataset_ids: 额外数据集 ID，可多选 | Additional dataset IDs, multiple allowed.
         env: 运行环境 | Runtime environment.
 
     返回 / Returns:
@@ -418,11 +449,15 @@ def run_command(
                 raise RuntimeError("下载完成但未登记数据集 ID")
             bp = QuantBacktestCreateSchema(
                 dataset_id=dataset_id,
+                dataset_ids=list(dataset_ids or []),  # 透传额外数据集 ID（与下载所得数据集合并去重）| Extra dataset IDs
                 strategy_name=strategy,
                 initial_cash=cash,
                 fee_rate=fee,
                 slippage=slippage,
                 leverage=leverage,
+                final_fill_basis=final_fill_basis,  # 透传末根口径 | Pass final-bar basis
+                funding_rate=funding_rate,  # 透传资金费率 | Pass funding rate
+                funding_interval_hours=funding_interval_hours,  # 透传结算周期 | Pass funding interval
                 name=f"CLI-RUN-{strategy}-{symbol}",
             )
             obj = await create_backtest(bp, db=db)
@@ -451,6 +486,69 @@ def run_command(
             }
 
     _print_json(asyncio.run(_run()))
+
+
+@quant_cli.command("optimize", help="对指定数据集与策略执行参数寻优（grid/random），与 API 对齐")  # 注册 optimize 命令 | Register the optimize command
+def optimize_command(
+    dataset_id: Annotated[int, typer.Option("--dataset", "-d", help="数据集ID（提供 K 线用于寻优）")],  # 数据集 ID，必填 | Dataset id, required
+    strategy: Annotated[str, typer.Option("--strategy", "-s", help="策略类名（需声明 param_space）")],  # 策略类名，必填 | Strategy name, required
+    mode: Annotated[str, typer.Option("--mode", help="寻优模式：grid-全组合，random-随机采样")] = "grid",  # 寻优模式，默认 grid | Search mode
+    trials: Annotated[int, typer.Option("--trials", help="random 模式采样次数")] = 20,  # 采样次数 | Random trials
+    seed: Annotated[int, typer.Option("--seed", help="随机种子，保证可复现")] = 42,  # 随机种子 | Random seed
+    train_ratio: Annotated[float, typer.Option("--train-ratio", help="训练集占比，剩余为验证集")] = 0.7,  # 训练占比 | Train ratio
+    objective: Annotated[str, typer.Option("--objective", help="排序目标：sharpe/total_return")] = "sharpe",  # 目标函数 | Objective
+    initial_cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 10000.0,  # 初始资金 | Initial cash
+    fee_rate: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.001,  # 手续费率 | Fee rate
+    slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0,  # 滑点比例 | Slippage
+    leverage: Annotated[float, typer.Option("--leverage", help="杠杆倍数，现货强制 1")] = 1.0,  # 杠杆，默认 1，与 API 对齐 | Leverage
+    final_fill_basis: Annotated[str, typer.Option("--final-fill-basis", help="末根成交口径：skip/close")] = "skip",  # 末根口径 | Final-bar basis
+    funding_rate: Annotated[float, typer.Option("--funding-rate", help="资金费率，0=不结算")] = 0.0,  # 资金费率 | Funding rate
+    funding_interval_hours: Annotated[float, typer.Option("--interval", help="资金费结算周期小时")] = 8.0,  # 结算周期 | Funding interval
+    env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境 | Runtime environment
+) -> None:
+    """执行参数寻优并打印排序后的结果 | Run parameter optimization and print ranked results.
+
+    用途 / Purpose: 调用 optimize_strategy，与 API QuantOptimizeSchema 字段一一对应。
+
+    参数 / Parameters:
+        dataset_id/strategy: 数据集与策略 | Dataset and strategy.
+        mode/trials/seed/train_ratio/objective: 寻优控制参数 | Search controls.
+        initial_cash/fee_rate/slippage/leverage: 账户与成本参数 | Account and cost params.
+        final_fill_basis/funding_rate/funding_interval_hours: 与回测/实盘同口径字段 | Production-aligned fields.
+        env: 运行环境 | Runtime environment.
+
+    返回 / Returns:
+        None，仅输出 JSON 结果 | None; only prints the JSON result.
+    """
+    _setup_env(env)  # 先设置运行环境 | Set the environment first
+    from app.core.database import async_db_session  # 延迟导入异步数据库会话 | Lazily import the async DB session
+    from app.modules.quant.backtest.service import optimize_strategy  # 延迟导入寻优服务 | Lazily import the optimizer service
+    from app.modules.quant.schema import QuantOptimizeSchema  # 延迟导入寻优参数模型 | Lazily import the optimize schema
+
+    params = QuantOptimizeSchema(  # 构造寻优参数模型，与 API 同模型 | Build the optimize schema, same as API
+        dataset_id=dataset_id,  # 数据集 ID | Dataset id
+        strategy_name=strategy,  # 策略类名 | Strategy name
+        mode=mode,  # 寻优模式 | Search mode
+        trials=trials,  # 采样次数 | Trials
+        seed=seed,  # 随机种子 | Seed
+        train_ratio=train_ratio,  # 训练占比 | Train ratio
+        objective=objective,  # 排序目标 | Objective
+        initial_cash=initial_cash,  # 初始资金 | Initial cash
+        fee_rate=fee_rate,  # 手续费率 | Fee rate
+        slippage=slippage,  # 滑点比例 | Slippage
+        leverage=leverage,  # 杠杆倍数 | Leverage
+        final_fill_basis=final_fill_basis,  # 末根口径 | Final-bar basis
+        funding_rate=funding_rate,  # 资金费率 | Funding rate
+        funding_interval_hours=funding_interval_hours,  # 结算周期 | Funding interval
+    )  # 寻优参数模型构造结束 | End of schema construction
+
+    async def _run() -> list[dict]:
+        """在异步会话中执行寻优 | Run optimization inside an async session."""
+        async with async_db_session() as db:  # 获取异步数据库会话 | Acquire an async database session
+            return await optimize_strategy(params, db)  # 调用寻优服务 | Call the optimizer service
+
+    results = asyncio.run(_run())  # 同步运行协程 | Run the coroutine synchronously
+    _print_json({"status": "ok", "count": len(results), "results": results})  # 按 backtest 命令的输出风格打印 | Print in the same style as the backtest command
 
 
 @quant_cli.command("live-list", help="列出模拟盘/实盘策略实例")  # 注册 live-list 命令，列出实时策略实例 | Register the live-list command
@@ -502,9 +600,14 @@ def live_create_command(
     interval: Annotated[str, typer.Option("--interval", "-i", help="周期，如 1h")],  # K 线周期参数，必填 | Kline interval parameter, required
     mode: Annotated[str, typer.Option("--mode", help="paper-模拟盘/live-实盘")] = "paper",  # 运行模式参数，默认 paper | Run mode parameter, defaults to paper
     cash: Annotated[float, typer.Option("--cash", help="初始资金")] = 10000.0,  # 初始资金参数，默认 10000.0 | Initial cash parameter, defaults to 10000.0
+    fee_rate: Annotated[float, typer.Option("--fee", help="单边手续费率")] = 0.001,  # 手续费率，与 schema 对齐 | Fee rate, aligned with schema
+    slippage: Annotated[float, typer.Option("--slippage", help="滑点比例")] = 0.0,  # 滑点比例，与 schema 对齐 | Slippage, aligned with schema
+    leverage: Annotated[float, typer.Option("--leverage", help="杠杆倍数，1=现货")] = 1.0,  # 杠杆倍数，对齐 schema 默认 | Leverage, aligned with schema
+    allow_short: Annotated[bool, typer.Option("--allow-short/--no-allow-short", help="是否允许做空")] = True,  # 是否允许做空，与 schema 对齐 | Allow short, aligned with schema
     dry_run: Annotated[bool, typer.Option("--dry-run/--no-dry-run", help="实盘是否模拟运行")] = True,  # 模拟运行开关，默认 True | Dry-run switch, defaults to True
     api_key: Annotated[str | None, typer.Option("--api-key", help="币安 API Key（实盘真实下单需要）")] = None,  # 币安 API Key 参数，可空 | Binance API key parameter, nullable
     api_secret: Annotated[str | None, typer.Option("--api-secret", help="币安 API Secret")] = None,  # 币安 API Secret 参数，可空 | Binance API secret parameter, nullable
+    key_id: Annotated[int | None, typer.Option("--key-id", help="密钥表ID（与 --api-key/--api-secret 二选一）")] = None,  # 密钥表 ID，可空 | Key table id, optional
     env: Annotated[str, typer.Option("--env", help="运行环境")] = "dev",  # 运行环境参数，默认 dev | Environment parameter, defaults to dev
 ) -> None:
     """创建实时策略实例 | Create a live strategy instance.
@@ -518,9 +621,14 @@ def live_create_command(
         interval: K 线周期 | Kline interval.
         mode: 运行模式 paper/live，默认 paper | Run mode paper/live, defaults to paper.
         cash: 初始资金，默认 10000.0 | Initial cash, defaults to 10000.0.
+        fee_rate: 单边手续费率，默认 0.001 | One-way fee rate, defaults to 0.001.
+        slippage: 滑点比例，默认 0 | Slippage, defaults to 0.
+        leverage: 杠杆倍数，默认 1 | Leverage, defaults to 1.
+        allow_short: 是否允许做空，默认 True | Allow shorting, defaults to True.
         dry_run: 是否模拟运行，默认 True | Whether to dry-run, defaults to True.
         api_key: 币安 API Key，可空 | Binance API key, nullable.
         api_secret: 币安 API Secret，可空 | Binance API secret, nullable.
+        key_id: 密钥表 ID，可空 | Key table id, optional.
         env: 运行环境 | Runtime environment.
 
     返回 / Returns:
@@ -540,9 +648,14 @@ def live_create_command(
         symbol=symbol,  # 传入交易对 | Pass the trading symbol
         interval=interval,  # 传入 K 线周期 | Pass the kline interval
         initial_cash=cash,  # 传入初始资金 | Pass the initial cash
+        fee_rate=fee_rate,  # 传入手续费率 | Pass the fee rate
+        slippage=slippage,  # 传入滑点比例 | Pass the slippage ratio
+        leverage=leverage,  # 传入杠杆倍数 | Pass the leverage
+        allow_short=allow_short,  # 传入是否允许做空 | Pass allow-short flag
         dry_run=dry_run,  # 传入模拟运行开关 | Pass the dry-run switch
         api_key=api_key,  # 传入币安 API Key | Pass the Binance API key
         api_secret=api_secret,  # 传入币安 API Secret | Pass the Binance API secret
+        key_id=key_id,  # 传入密钥表 ID（与明文二选一由 service 校验）| Pass key table id
     )  # 创建实例参数模型构造结束 | End of create-instance parameter model construction
 
     async def _run() -> dict:

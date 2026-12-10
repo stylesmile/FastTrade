@@ -73,6 +73,36 @@ def _resolve_path(file_path: str) -> Path:
     raise CustomException(msg=f"文件必须位于允许目录内：{QUANT_DATA_DIR}")
 
 
+def _resolve_dataset_csv(file_path: str) -> Path:
+    """解析数据集记录的 CSV 路径，强制落在允许数据目录内。
+
+    与 web3 侧 data.service.resolve_dataset_csv 同策略：DB 中的 file_path
+    可能是绝对路径或相对项目根的相对路径，解析后必须位于 QUANT_DATA_DIR
+    （或 legacy backend/data/quant）内，防止被手工改写的记录读取任意文件。
+
+    参数:
+    - file_path (str): 数据集记录中的 CSV 路径。
+
+    返回:
+    - Path: 校验通过的绝对路径。
+
+    异常:
+    - CustomException: 路径不在允许目录内时抛出。
+    """
+    raw = Path(file_path).expanduser()
+    path = raw if raw.is_absolute() else PROJECT_ROOT / raw
+    resolved = path.resolve()
+    for allowed in (QUANT_DATA_DIR, PROJECT_ROOT / "backend" / "data" / "quant"):
+        try:
+            resolved.relative_to(allowed.resolve())
+            break
+        except ValueError:
+            continue
+    else:
+        raise CustomException(msg=f"数据文件必须位于允许目录内：{QUANT_DATA_DIR}")
+    return resolved
+
+
 def _read_csv(path: Path) -> list[dict[str, Any]]:
     """读取标准 OHLCV CSV。"""
     if not path.exists():
@@ -289,9 +319,7 @@ async def get_dataset(market_key: str, db: AsyncSession, dataset_id: int) -> Any
 async def read_candles(market_key: str, db: AsyncSession, dataset_id: int, *, limit: int = 2000) -> dict[str, Any]:
     """读取数据集 K 线供图表使用。"""
     obj = await get_dataset(market_key, db, dataset_id)
-    path = Path(obj.file_path)
-    if not path.is_absolute():
-        path = PROJECT_ROOT / path
+    path = _resolve_dataset_csv(obj.file_path)  # 走白名单校验，禁止读取允许目录外的 CSV | Guard against path traversal
     rows = _read_csv(path)
     total = len(rows)
     shown = rows[-limit:] if total > limit else rows
@@ -358,9 +386,7 @@ async def create_backtest(
     await db.commit()
     await db.refresh(obj)
     try:
-        path = Path(dataset.file_path)
-        if not path.is_absolute():
-            path = PROJECT_ROOT / path
+        path = _resolve_dataset_csv(dataset.file_path)  # 白名单校验：禁止读取允许目录外的 CSV | Guard against path traversal
         candles = await asyncio.to_thread(load_candles, path)
         # 与 web3 同口径：注入交易所过滤规则、末根成交口径与资金费参数。
         # A股/期货品种在币安规则源查不到时退化为 0（无约束），不中断回测。
@@ -536,9 +562,7 @@ async def run_tick(
             )
         ).scalar_one_or_none()
         if ds is not None:
-            ds_path = Path(ds.file_path)
-            if not ds_path.is_absolute():
-                ds_path = PROJECT_ROOT / ds_path
+            ds_path = _resolve_dataset_csv(ds.file_path)  # 白名单校验：禁止读取允许目录外的 CSV | Guard against path traversal
             candles = await asyncio.to_thread(load_candles, ds_path)
 
     if candles:
