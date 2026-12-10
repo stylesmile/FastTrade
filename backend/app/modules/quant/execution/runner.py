@@ -537,6 +537,9 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
 
     # 6) 撮合排队的订单（统一按解析出的成交价，与回测同一口径）
     # 6) Fill queued orders at the resolved price (same basis as the backtest).
+    # 执行失败不能只写日志：TickResult.error 汇总本轮错误，供页面与 last_error 展示（审计 M17）。
+    # Execution failures must surface in TickResult.error, not only in logs (audit M17).
+    execution_errors: list[str] = []
     for order in pending:  # 遍历待撮合队列 | Iterate over pending orders
         try:  # 单笔订单失败不影响其余订单 | One order failure must not block others
             is_buy_side = order.side in {"buy", "buycover"}  # 是否为买入方向 | Whether the side buys
@@ -612,9 +615,13 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
                         )
                     )  # 登记结束 | End of registration
         except CustomException as exc:  # 捕获自定义异常并记录日志 | Catch CustomException and log
-            api.log(f"订单执行失败({order.side})：{exc}")  # 记录执行失败日志 | Log execution-failure message
+            message = f"订单执行失败({order.side})：{exc}"  # 汇总文案 | Aggregate message
+            api.log(message)  # 记录执行失败日志 | Log execution-failure message
+            execution_errors.append(message)  # 汇入本轮错误 | Collect for tick.error
         except Exception as exc:  # noqa: BLE001  # 捕获其他异常并记录日志 | Catch other exceptions and log
-            api.log(f"订单执行异常({order.side})：{type(exc).__name__}: {exc}")  # 记录执行异常日志 | Log execution-error message
+            message = f"订单执行异常({order.side})：{type(exc).__name__}: {exc}"  # 汇总文案 | Aggregate message
+            api.log(message)  # 记录执行异常日志 | Log execution-error message
+            execution_errors.append(message)  # 汇入本轮错误 | Collect for tick.error
 
     return TickResult(  # 构造并返回本次 tick 结果 | Build and return the tick result
         mode=mode_value,  # 填充运行模式 | Fill run mode
@@ -628,6 +635,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
         fills=[fill.__dict__ for fill in fills],  # 将成交对象转为字典列表 | Convert fill objects to dict list
         logs=api.logs,  # 填充策略日志 | Fill strategy logs
         rejected=api.rejected_orders,  # 填充被拒订单列表 | Fill rejected orders
+        error="；".join(execution_errors) if execution_errors else None,  # 汇总本轮执行错误（审计 M17）| Aggregate execution errors
         tick_time=now_iso,  # 填充 tick 时间标签 | Fill tick timestamp
         signal_bar=signal_window[-1].date,  # 填充信号 bar 时间 | Fill the signal bar timestamp
         fill_basis="stale" if stale_bar else fill_basis,  # 填充成交价口径；陈旧行情标记为 stale | Fill-price basis, marked stale when skipped

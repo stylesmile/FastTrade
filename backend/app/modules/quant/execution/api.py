@@ -307,6 +307,20 @@ class StrategyAPI:
         prefix = f"[{self.timestamp}]" if self.timestamp else ""  # 有时间标签则包裹成方括号前缀 | Wrap timestamp in brackets if present
         self.logs.append(f"{prefix} {message}")  # 拼接前缀与正文后追加到日志列表 | Append prefixed message to log list
 
+    def reject(self, message: str) -> None:
+        """记录一笔被拒订单（审计 M17）：写日志的同时进入 rejected_orders。
+
+        此前只有 _submit 返回 False 才记 rejected_orders，但 run_tick 的 submit
+        永远返回 True，导致前置校验（熔断/重复开仓/无持仓/禁空/非法参数）的拒绝
+        全部只写日志、前端"被拒订单"区恒空。所有前置校验拒绝统一走本方法。
+
+        参数:
+            message: 拒绝原因（与日志正文一致）| Rejection reason.
+        """
+        self.log(message)  # 保留原日志 | Keep the original log line
+        prefix = f"[{self.timestamp}]" if self.timestamp else ""  # 与日志一致的时间前缀 | Same timestamp prefix
+        self.rejected_orders.append(f"{prefix}{message}")  # 进入被拒订单列表 | Record as a rejection
+
     def _closes(self) -> list[float]:  # 取当前及之前的收盘价 | Get closes up to current index
         """当前及之前的收盘价，防止策略偷看未来数据 | Closes up to current index, preventing look-ahead.
 
@@ -392,7 +406,7 @@ class StrategyAPI:
         - bool: 比例有效返回 True，否则 False | True if valid, False otherwise.
         """
         if not 0 < ratio <= 1:  # 比例不在 (0, 1] 区间时为非法 | Invalid when ratio not in (0, 1]
-            self.log(f"仓位比例无效：{ratio}，应在 (0, 1] 范围内")  # 记录非法比例日志 | Log invalid ratio message
+            self.reject(f"仓位比例无效：{ratio}，应在 (0, 1] 范围内")  # 记录非法比例日志 | Log invalid ratio message
             return False  # 返回校验失败 | Return validation failure
         return True  # 返回校验通过 | Return validation success
 
@@ -429,7 +443,7 @@ class StrategyAPI:
         Validate qty → build request → call callback → record rejection → return result.
         """
         if qty <= 0:  # 数量非正时拒绝下单 | Reject when quantity is not positive
-            self.log(f"{side} 数量必须大于 0")  # 记录数量非法日志 | Log invalid quantity message
+            self.reject(f"{side} 数量必须大于 0")  # 记录数量非法日志 | Log invalid quantity message
             return False  # 返回下单失败 | Return submission failure
         self._seq += 1  # 递增下单序号 | Bump the order sequence
         # 自定义订单号：策略 + 交易对 + 信号 bar + 序号，重试/重启时可据此去重
@@ -515,14 +529,14 @@ class StrategyAPI:
         if not self._validate_ratio(ratio):  # 校验仓位比例，失败则中止 | Validate ratio, abort on failure
             return False  # 返回下单失败 | Return submission failure
         if self.ledger.halted:  # 熔断后禁止开新仓 | No new entries after a drawdown halt
-            self.log("已触发最大回撤熔断，忽略开仓信号")  # 记录熔断拦截 | Log the halt rejection
+            self.reject("已触发最大回撤熔断，忽略开仓信号")  # 记录熔断拦截 | Log the halt rejection
             return False  # 返回下单失败 | Return submission failure
         if not self._can_enter("buy", self.ledger.long_qty):  # 开仓门控：已有持仓/挂单则拒绝 | Entry gate: reject when already long or pending
-            self.log("已有多头持仓或挂单，忽略重复开仓信号")  # 记录重复开仓拦截 | Log the duplicate-entry rejection
+            self.reject("已有多头持仓或挂单，忽略重复开仓信号")  # 记录重复开仓拦截 | Log the duplicate-entry rejection
             return False  # 返回下单失败 | Return submission failure
         signal_price = float(price or self.current_price)  # 确定信号价：显式价格或当前价并转 float | Resolve signal price
         if signal_price <= 0:  # 价格非正时拒绝 | Reject non-positive price
-            self.log("买入价格必须大于 0")  # 记录价格非法日志 | Log invalid price message
+            self.reject("买入价格必须大于 0")  # 记录价格非法日志 | Log invalid price message
             return False  # 返回下单失败 | Return submission failure
         qty = (  # 计算买入数量（预估值，撮合时会按成交价重算）| Estimate buy quantity; re-sized at fill
             # 购买力口径：1 倍杠杆等于可用现金（旧口径），>1 倍时等于可用保证金×杠杆
@@ -561,7 +575,7 @@ class StrategyAPI:
         if not self._validate_ratio(ratio):  # 校验仓位比例，失败则中止 | Validate ratio, abort on failure
             return False  # 返回下单失败 | Return submission failure
         if self.ledger.long_qty <= 0:  # 无多头持仓时忽略卖出 | Ignore sell when no long position
-            self.log("当前没有多头持仓，忽略卖出")  # 记录无持仓日志 | Log no-position message
+            self.reject("当前没有多头持仓，忽略卖出")  # 记录无持仓日志 | Log no-position message
             return False  # 返回下单失败 | Return submission failure
         qty = self.ledger.long_qty * ratio if amount is None else min(float(amount), self.ledger.long_qty)  # 按比例或指定量计算卖出数量，且不超过持仓 | Compute sell qty by ratio or amount, capped by holdings
         return self._emit("sell", qty, float(price or self.current_price), reason, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 构造并提交卖出订单，透传单笔成本覆盖 | Build and submit sell order with cost overrides
@@ -588,19 +602,19 @@ class StrategyAPI:
         - bool: 订单是否被受理 | Whether the order was accepted.
         """
         if not self.allow_short:  # 不允许做空时拒绝 | Reject when shorting disabled
-            self.log("当前模式不支持做空（实盘现货默认关闭）")  # 记录不支持做空日志 | Log shorting-unsupported message
+            self.reject("当前模式不支持做空（实盘现货默认关闭）")  # 记录不支持做空日志 | Log shorting-unsupported message
             return False  # 返回下单失败 | Return submission failure
         if not self._validate_ratio(ratio):  # 校验仓位比例，失败则中止 | Validate ratio, abort on failure
             return False  # 返回下单失败 | Return submission failure
         if self.ledger.halted:  # 熔断后禁止开新仓 | No new entries after a drawdown halt
-            self.log("已触发最大回撤熔断，忽略开空信号")  # 记录熔断拦截 | Log the halt rejection
+            self.reject("已触发最大回撤熔断，忽略开空信号")  # 记录熔断拦截 | Log the halt rejection
             return False  # 返回下单失败 | Return submission failure
         if not self._can_enter("sellshort", self.ledger.short_qty):  # 开仓门控：已有空头持仓/挂单则拒绝 | Entry gate for shorts
-            self.log("已有空头持仓或挂单，忽略重复开空信号")  # 记录重复开空拦截 | Log the duplicate-short rejection
+            self.reject("已有空头持仓或挂单，忽略重复开空信号")  # 记录重复开空拦截 | Log the duplicate-short rejection
             return False  # 返回下单失败 | Return submission failure
         signal_price = float(price or self.current_price)  # 确定信号价：显式价格或当前价并转 float | Resolve signal price
         if signal_price <= 0:  # 价格非正时拒绝 | Reject non-positive price
-            self.log("开空价格必须大于 0")  # 记录价格非法日志 | Log invalid price message
+            self.reject("开空价格必须大于 0")  # 记录价格非法日志 | Log invalid price message
             return False  # 返回下单失败 | Return submission failure
         qty = (  # 计算开空数量（预估值，撮合时按成交价重算）| Estimate short quantity; re-sized at fill
             # 1 倍杠杆退化为"净值×比例"，>1 倍时按可用保证金×杠杆
@@ -633,12 +647,12 @@ class StrategyAPI:
         - bool: 订单是否被受理 | Whether the order was accepted.
         """
         if not self.allow_short:  # 不允许做空时拒绝（平空同样受限）| Reject when shorting disabled (cover also restricted)
-            self.log("当前模式不支持做空（实盘现货默认关闭）")  # 记录不支持做空日志 | Log shorting-unsupported message
+            self.reject("当前模式不支持做空（实盘现货默认关闭）")  # 记录不支持做空日志 | Log shorting-unsupported message
             return False  # 返回下单失败 | Return submission failure
         if not self._validate_ratio(ratio):  # 校验仓位比例，失败则中止 | Validate ratio, abort on failure
             return False  # 返回下单失败 | Return submission failure
         if self.ledger.short_qty <= 0:  # 无空头持仓时忽略平空 | Ignore cover when no short position
-            self.log("当前没有空头持仓，忽略平空")  # 记录无持仓日志 | Log no-position message
+            self.reject("当前没有空头持仓，忽略平空")  # 记录无持仓日志 | Log no-position message
             return False  # 返回下单失败 | Return submission failure
         qty = self.ledger.short_qty * ratio if amount is None else min(float(amount), self.ledger.short_qty)  # 按比例或指定量计算平空数量，且不超过空头持仓 | Compute cover qty by ratio or amount, capped by short holdings
         return self._emit("buycover", qty, float(price or self.current_price), reason, fee_rate=fee_rate, slippage=slippage, is_maker=is_maker)  # 构造并提交平空订单，透传单笔成本覆盖 | Build and submit cover order with cost overrides
