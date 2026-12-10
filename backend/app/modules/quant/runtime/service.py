@@ -57,12 +57,17 @@ ImportUtil.find_models(MappedBase)  # 触发所有 ORM 模型注册 | Trigger re
 from ..execution.account_risk import AccountRiskLimits, evaluate_account_risk  # 导入账户级全局风控（审计 M8）| Import account-level risk
 from ..execution.base import AccountLedger, OrderRequest, RunMode, fill_to_dict  # 导入账本、订单请求、运行模式与成交序列化 | Import ledger, order request, run mode and fill serializer
 from ..execution.consistency import check_paper_consistency, paper_consistency_alert  # 导入模拟盘一致性自检与告警判定（审计 B7）| Import paper consistency check and alert guard
-from ..execution.exchange import fetch_api_restrictions, symbol_rules, validate_trading_permissions  # 导入交易对规则、密钥权限查询与校验 | Import venue rules plus key-permission probe and validator
+from ..execution.exchange import (  # 导入交易对规则、资金费率与密钥权限查询 | Import venue rules, funding rate and key-permission probe
+    fetch_api_restrictions,
+    fetch_funding_rate,
+    symbol_rules,
+    validate_trading_permissions,
+)
 from ..execution.ownership import OwnershipSnapshot, evaluate_ownership, is_entry_allowed  # 导入持仓归属守卫（审计 S5）| Import the ownership guard
 from ..execution.risk import RiskSettings  # 导入风控配置（从策略类读取）| Import risk settings read from the strategy class
 from ..execution.runner import LiveExecutor, PaperExecutor, TickResult, run_tick  # 导入执行器与 tick 驱动 | Import executors and the tick driver
 from ..execution.stream import market_stream  # 导入行情推送单例（替代轮询）| Import the market-stream singleton that replaces polling
-from ..model import QuantLiveStrategyModel, QuantTradeRecordModel  # 导入实时策略与成交流水模型 | Import live strategy and trade record models
+from ..model import QuantLiveStrategyModel, QuantOrderEventModel, QuantTradeRecordModel  # 导入实时策略、成交流水与订单事件模型 | Import live strategy, trade and order-event models
 from ..schema import (  # 从 schema 导入相关请求/响应模型 | Import related request/response schemas
     QuantLiveStrategyCreateSchema,  # 创建策略请求模型 | Create-strategy request schema
     QuantLiveStrategyOutSchema,  # 策略响应模型 | Strategy output schema
@@ -707,6 +712,35 @@ def funding_settlement_due(
     except (TypeError, ValueError):
         return True  # 非法时间视为到期 | Invalid timestamp means due
     return (now - last).total_seconds() >= max(1.0, float(interval_hours)) * 3600  # 是否到间隔 | Interval elapsed
+
+
+async def _resolve_funding_rate(obj: Any) -> float:
+    """解析本次结算使用的资金费率：API 数据源仅对合约实例取真实费率。
+
+    配置来源或现货实例直接返回 ``QUANT_FUNDING_RATE``，不产生任何 HTTP；
+    API 来源且判定为合约（leverage>1 或 symbol 含 futures）时在结算时点请求币安，
+    失败自动回退配置值，不影响结算判定本身。
+
+    参数:
+        obj: 实时策略实例，读取 symbol / leverage | Live strategy instance.
+
+    返回:
+        float: 本次结算使用的资金费率 | Funding rate for this settlement.
+    """
+    configured = float(getattr(settings, "QUANT_FUNDING_RATE", 0.0) or 0.0)  # 配置费率兜底 | Configured fallback
+    source = str(getattr(settings, "QUANT_FUNDING_RATE_SOURCE", "config") or "config").lower()  # 数据源 | Source
+    if source != "api":  # 非 API 来源直接用配置值 | Non-API source uses configured rate
+        return configured
+    symbol = str(getattr(obj, "symbol", "") or "")  # 交易对 | Symbol
+    try:  # 实例可能缺失 leverage 字段 | Instance may lack leverage
+        leverage = float(getattr(obj, "leverage", 1.0) or 1.0)
+    except (TypeError, ValueError):  # 非法值按现货处理 | Invalid leverage treated as spot
+        leverage = 1.0
+    is_futures = leverage > 1.0 or "futures" in symbol.lower()  # 合约判定 | Futures detection
+    if not is_futures:  # 现货不发 HTTP | Spot never issues HTTP
+        return configured
+    # 结算时点才发 HTTP，失败回退配置值 | HTTP only at settlement; fall back on failure
+    return await fetch_funding_rate(symbol, fallback=configured)
 
 
 def mark_funding_settled(account: dict, now: datetime | None = None) -> dict:
@@ -1512,7 +1546,11 @@ async def _run_strategy_tick_impl(
                 created_id=obj.created_id,  # 创建人（审计）| Creator id (audit)
             )
         )
-    await db.commit()  # 提交账本、结果与流水 | Commit ledger, result and fills
+    # 订单事件落库：与上成交流水同一 commit 原子写入，避免事件丢失或半写入
+    # Order events share the same commit with fills for atomic persistence.
+    for event in _order_event_rows(result, obj):  # 遍历事件行 | Iterate event rows
+        db.add(event)  # 加入会话 | Add to session
+    await db.commit()  # 提交账本、结果、流水与事件 | Commit ledger, result, fills and events
     await db.refresh(obj)  # 刷新实例 | Refresh the instance
 
     # 模拟盘一致性自检（审计 B7）：模拟盘没有交易所对账兜底，崩溃丢流水会让账本与流水
@@ -1551,6 +1589,70 @@ async def _run_strategy_tick_impl(
         except Exception as exc:  # noqa: BLE001 - 自检异常只告警 | Self-check errors only warn
             logger.warning(f"模拟盘一致性自检失败(id={obj.id})：{type(exc).__name__}: {exc}")  # 记录告警 | Log warning
     return result  # 返回本次 tick 结果 | Return the tick result
+
+
+def _order_event_rows(result: Any, obj: Any) -> list[QuantOrderEventModel]:
+    """把一次 tick 的 rejected/execution_errors/unfilled/fills 摊平成订单事件行。
+
+    纯函数，不触碰数据库：仅按事件类型组装模型对象，落库由调用方在同一事务内完成。
+    成交事件映射 client_order_id/order_id；event_time 复用成交流水的 ISO 解析口径
+    （非法时间回退当前 UTC）。
+
+    参数:
+        result (TickResult): 本次 tick 结果 | Tick result carrying event lists.
+        obj (QuantLiveStrategyModel): 实时策略实例，提供 id/mode/symbol/created_id | Instance.
+
+    返回:
+        list[QuantOrderEventModel]: 待落库的事件行 | Event rows to persist.
+    """
+    rows: list[QuantOrderEventModel] = []  # 事件行累积 | Accumulate event rows
+    base = {  # 公共字段 | Common fields
+        "strategy_id": obj.id,  # 关联实例 ID | Strategy id
+        "mode": result.mode,  # 运行模式 | Run mode
+        "symbol": result.symbol,  # 交易对 | Symbol
+        "created_id": getattr(obj, "created_id", None),  # 审计创建人 | Audit creator
+    }
+
+    for message in result.rejected or []:  # 被拒事件 | Rejected events
+        rows.append(QuantOrderEventModel(event_type="rejected", reason=str(message), **base))  # 落一行 | Append row
+
+    for message in result.execution_errors or []:  # 执行异常事件 | Execution-error events
+        rows.append(QuantOrderEventModel(event_type="execution_error", reason=str(message), **base))  # 落一行 | Append row
+
+    for detail in result.unfilled or []:  # 未成交事件 | Unfilled events
+        detail = detail or {}  # 空明细兜底 | Tolerate empty detail
+        rows.append(
+            QuantOrderEventModel(  # 构造未成交事件 | Build unfilled event
+                event_type="unfilled",  # 类型 | Type
+                side=str(detail.get("side") or "") or None,  # 方向 | Side
+                qty=(float(detail["qty"]) if detail.get("qty") is not None else None),  # 数量 | Quantity
+                reason=str(detail.get("reason") or "") or None,  # 原因 | Reason
+                **base,  # 公共字段 | Common fields
+            )
+        )  # 明细结束 | End of detail
+
+    for fill in result.fills or []:  # 成交事件 | Fill events
+        fill = fill or {}  # 空成交兜底 | Tolerate empty fill
+        event_time: datetime | None = None  # 事件时间 | Event time
+        if fill.get("timestamp"):  # 有时间戳才解析 | Parse only when present
+            try:  # ISO 解析 | ISO parsing
+                event_time = datetime.fromisoformat(str(fill["timestamp"])).replace(tzinfo=None)  # 去掉时区适配无时区列 | Strip tzinfo
+            except ValueError:  # 非法时间兜底 | Malformed timestamp
+                event_time = _naive_utc()  # 当前 UTC | Current UTC
+        rows.append(
+            QuantOrderEventModel(  # 构造成交事件 | Build fill event
+                event_type="fill",  # 类型 | Type
+                side=str(fill.get("side") or "") or None,  # 方向 | Side
+                qty=(float(fill["qty"]) if fill.get("qty") is not None else None),  # 成交数量 | Fill qty
+                price=(float(fill["price"]) if fill.get("price") is not None else None),  # 成交价格 | Fill price
+                reason=str(fill.get("reason") or "") or None,  # 成交原因 | Fill reason
+                client_order_id=(str(fill.get("client_order_id")) if fill.get("client_order_id") else None),  # 幂等单号 | Client order id
+                exchange_order_id=(str(fill.get("order_id")) if fill.get("order_id") else None),  # 交易所单号 | Exchange order id
+                event_time=event_time or _naive_utc(),  # 事件时间兜底 | Event time fallback
+                **base,  # 公共字段 | Common fields
+            )
+        )  # 成交事件结束 | End of fill
+    return rows  # 返回全部事件行 | Return all event rows
 
 
 def _advance_signal_seq(signal_seq: int, current_seq: int, *, success: bool) -> int:
@@ -1784,7 +1886,8 @@ class RuntimeManager:
                             interval_hours=float(getattr(settings, "QUANT_FUNDING_INTERVAL_HOURS", 8.0) or 8.0),
                         )  # 是否到期 | Whether due
                         if funding_due and full_tick:  # 仅信号 tick 结算（避免心跳重复）| Settle on signal tick only
-                            funding_rate = float(settings.QUANT_FUNDING_RATE)  # 本次结算费率 | Settlement rate
+                            # 结算时点才可能发起 HTTP（API 数据源 + 合约），失败回退配置值不影响结算判定
+                            funding_rate = await _resolve_funding_rate(obj)  # 本次结算费率 | Settlement rate
                         await run_strategy_tick(  # 驱动一次 tick | Drive one tick
                             strategy_id,  # 实例 ID | Instance id
                             db=db,  # 会话 | Session

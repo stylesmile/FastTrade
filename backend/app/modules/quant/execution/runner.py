@@ -121,6 +121,9 @@ class TickResult:  # 一次策略运行的结果 | Result of one strategy tick
     # Unfilled quantity left by the book-depth cap: the backtest books the full size, so paper/live
     # must record the shortfall explicitly instead of silently under-filling.
     unfilled: list[dict[str, Any]] = field(default_factory=list)  # 未成交明细 | Unfilled details
+    # 执行错误明细（逐条），供订单事件落库；error 仍保留汇总文案兼容旧调用方
+    # Per-order execution errors for event persistence; error keeps the aggregated text for compatibility.
+    execution_errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:  # 转为可序列化字典 | Convert to serializable dict
         """转为可落库/可序列化的字典 | Convert to a dict suitable for persistence/serialization.
@@ -140,6 +143,7 @@ class TickResult:  # 一次策略运行的结果 | Result of one strategy tick
             "fills": self.fills,  # 成交记录列表 | Fill list
             "logs": self.logs,  # 日志列表 | Log list
             "rejected": self.rejected,  # 被拒订单列表 | Rejected-order list
+            "execution_errors": self.execution_errors,  # 执行错误明细 | Execution-error details
             "error": self.error,  # 错误信息 | Error message
             "tick_time": self.tick_time,  # tick 时间标签 | Tick timestamp
             "signal_bar": self.signal_bar,  # 信号 bar 时间 | Signal bar timestamp
@@ -635,6 +639,7 @@ async def run_tick(  # 执行一次策略 tick  | Execute one strategy tick
         fills=[fill.__dict__ for fill in fills],  # 将成交对象转为字典列表 | Convert fill objects to dict list
         logs=api.logs,  # 填充策略日志 | Fill strategy logs
         rejected=api.rejected_orders,  # 填充被拒订单列表 | Fill rejected orders
+        execution_errors=execution_errors,  # 逐条执行错误，供订单事件落库 | Per-order errors for event persistence
         error="；".join(execution_errors) if execution_errors else None,  # 汇总本轮执行错误（审计 M17）| Aggregate execution errors
         tick_time=now_iso,  # 填充 tick 时间标签 | Fill tick timestamp
         signal_bar=signal_window[-1].date,  # 填充信号 bar 时间 | Fill the signal bar timestamp

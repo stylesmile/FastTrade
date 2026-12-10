@@ -135,3 +135,32 @@ class QuantTradeRecordModel(ModelMixin, UserMixin):
     client_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True, default=None, comment="本系统幂等订单号")  # 幂等单号（审计 M17）| Idempotent client order id
     exchange_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="交易所订单号")  # 交易所单号（审计 M17）| Exchange order id
     trade_time: Mapped[datetime | None] = mapped_column(nullable=True, comment="成交时间")  # 成交时间 | Trade timestamp
+
+
+class QuantOrderEventModel(ModelMixin, UserMixin):
+    """订单事件表：被拒/执行异常/未成交/成交四类事件统一落库，供页面与审计追溯。
+
+    事件只增不改；复用 ModelMixin/UserMixin 的主键、时间与审计列，不另造审计字段。
+    成交事件的 client_order_id / exchange_order_id 与成交流水一致，便于逐一核对。
+
+    关键属性 | Key attributes:
+        strategy_id (int): 关联的实时策略实例 ID | Related live strategy instance ID.
+        event_type (str): rejected/execution_error/unfilled/fill | Event category.
+        client_order_id/exchange_order_id (str): 本系统与交易所订单号 | Order identifiers.
+        event_time (datetime): 事件时间（成交用成交时间，其余用 tick 时间）| Event timestamp.
+    """
+
+    __tablename__: str = "quant_web3_order_event"  # 数据库表名 | Database table name
+    __table_args__: dict[str, str] = {"comment": "量化订单事件表"}  # 表注释元数据 | Table comment metadata
+
+    strategy_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True, comment="实时策略实例ID")  # 关联策略实例 ID，建索引 | Strategy id, indexed
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, comment="运行模式：paper/live")  # 运行模式 | Run mode
+    symbol: Mapped[str] = mapped_column(String(40), nullable=False, comment="交易对")  # 交易对 | Trading pair
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True, comment="事件类型：rejected/execution_error/unfilled/fill")  # 事件类型，建索引 | Event type, indexed
+    side: Mapped[str | None] = mapped_column(String(20), nullable=True, default=None, comment="方向：buy/sell/sellshort/buycover")  # 方向，可空 | Side, nullable
+    qty: Mapped[float | None] = mapped_column(Float, nullable=True, default=None, comment="数量")  # 数量，可空 | Quantity, nullable
+    price: Mapped[float | None] = mapped_column(Float, nullable=True, default=None, comment="价格")  # 价格，可空 | Price, nullable
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None, comment="原因/描述")  # 原因或描述 | Reason text
+    client_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True, default=None, comment="本系统幂等订单号")  # 幂等单号，建索引 | Client order id, indexed
+    exchange_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="交易所订单号")  # 交易所单号 | Exchange order id
+    event_time: Mapped[datetime | None] = mapped_column(nullable=True, comment="事件时间")  # 事件时间，可空 | Event timestamp, nullable
