@@ -15,45 +15,45 @@
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">{{ mode === 'paper' ? tLive('quantLive.createPaper') : tLive('quantLive.createLive') }}</span>
-          <span class="text-xs text-gray-500">同一套策略接口，回测/模拟/实盘通用</span>
+          <span class="text-xs text-gray-500">{{ tLive('quantLive.formSubtitle') }}</span>
         </div>
       </template>
       <el-form :model="form" label-width="96px" inline>
-        <el-form-item label="实例名称">
+        <el-form-item :label="tLive('quantLive.colNameInstance')">
           <!-- 用自动补全而非 el-select allow-create：用户直接键入新名称时 v-model 立即生效，
                否则文字只停留在输入框（filter 文本），点创建会被必填校验拦下 -->
           <el-autocomplete
             v-model="form.name"
             :fetch-suggestions="queryExistingNames"
-            placeholder="输入新名称或选择已有实例"
+            :placeholder="tLive('quantLive.phNameInstance')"
             clearable
             style="width: 200px"
           />
         </el-form-item>
-        <el-form-item label="策略">
-          <el-select v-model="form.strategy_name" filterable placeholder="选择策略" style="width: 200px">
+        <el-form-item :label="tLive('quantLive.colStrategy')">
+          <el-select v-model="form.strategy_name" filterable :placeholder="tLive('quantLive.phSelectStrategy')" style="width: 200px">
             <el-option v-for="item in strategies" :key="item.name" :label="`${item.name} (${item.mode})`" :value="item.name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="交易对">
+        <el-form-item :label="tLive('quantLive.colSymbol')">
           <el-input v-model="form.symbol" placeholder="BTC/USDT" style="width: 130px" />
         </el-form-item>
-        <el-form-item label="周期">
+        <el-form-item :label="tLive('quantLive.colInterval')">
           <el-select v-model="form.interval" style="width: 90px">
             <el-option v-for="i in intervals" :key="i" :label="i" :value="i" />
           </el-select>
         </el-form-item>
-        <el-form-item label="初始资金">
+        <el-form-item :label="tLive('quantLive.colInitialCash')">
           <el-input-number v-model="form.initial_cash" :min="1" :step="1000" style="width: 140px" />
         </el-form-item>
-        <el-form-item label="手续费率">
+        <el-form-item :label="tLive('quantLive.colFeeRate')">
           <el-input-number v-model="form.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
         </el-form-item>
-        <el-form-item label="滑点">
+        <el-form-item :label="tLive('quantLive.colSlippage')">
           <el-input-number v-model="form.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" style="width: 130px" />
-          <span class="ml-2 text-xs text-gray-500">0 表示不模拟滑点</span>
+          <span class="ml-2 text-xs text-gray-500">{{ tLive('quantLive.tipSlippageZero') }}</span>
         </el-form-item>
-        <el-form-item label="杠杆">
+        <el-form-item :label="tLive('quantLive.colLeverage')">
           <el-input-number
             v-model="form.leverage"
             :min="1"
@@ -64,51 +64,51 @@
             style="width: 110px"
           />
           <span class="ml-2 text-xs text-gray-500">
-            {{ mode === 'live' && !form.dry_run ? '实盘现货固定 1x' : (form.leverage ?? 1) > 1 ? '合约保证金，跌破维持保证金即强平' : '1x 现货全额' }}
+            {{ mode === 'live' && !form.dry_run ? tLive('quantLive.tipLeverageSpotFixed') : (form.leverage ?? 1) > 1 ? tLive('quantLive.tipLeverageMargin') : tLive('quantLive.tipLeverageSpotFull') }}
           </span>
         </el-form-item>
-        <el-form-item label="做空">
+        <el-form-item :label="tLive('quantLive.colShort')">
           <el-switch v-model="form.allow_short" />
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="form.description" placeholder="可选，实例用途说明" style="width: 200px" />
+        <el-form-item :label="tLive('quantLive.colRemark')">
+          <el-input v-model="form.description" :placeholder="tLive('quantLive.phRemarkOptional')" style="width: 200px" />
         </el-form-item>
         <el-form-item v-if="mode === 'live'" label="dry-run">
           <el-switch v-model="form.dry_run" />
-          <span class="ml-2 text-xs text-gray-500">{{ form.dry_run ? '模拟' : '真实下单' }}</span>
+          <span class="ml-2 text-xs text-gray-500">{{ form.dry_run ? tLive('quantLive.tipDryRunSim') : tLive('quantLive.natureReal') }}</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="creating" @click="handleCreate">{{ tLive('quantLive.btnCreate') }}</el-button>
         </el-form-item>
       </el-form>
       <el-collapse v-if="mode === 'live'" class="mt-1">
-        <el-collapse-item title="高级风控（账户级限额，0 表示不启用）" name="risk">
+        <el-collapse-item :title="tLive('quantLive.riskCollapseTitle')" name="risk">
           <el-form :model="form" label-width="110px" inline>
-            <el-form-item label="日亏损上限">
+            <el-form-item :label="tLive('quantLive.colMaxDailyLoss')">
               <el-input-number v-model="form.max_daily_loss" :min="0" :step="100" style="width: 150px" />
-              <span class="ml-2 text-xs text-gray-500">当日亏损达上限后拒绝开仓</span>
+              <span class="ml-2 text-xs text-gray-500">{{ tLive('quantLive.tipMaxDailyLoss') }}</span>
             </el-form-item>
-            <el-form-item label="持仓名义额上限">
+            <el-form-item :label="tLive('quantLive.colMaxPositionNotional')">
               <el-input-number v-model="form.max_position_notional" :min="0" :step="1000" style="width: 150px" />
             </el-form-item>
-            <el-form-item label="单笔名义额上限">
+            <el-form-item :label="tLive('quantLive.colMaxOrderNotional')">
               <el-input-number v-model="form.max_order_notional" :min="0" :step="1000" style="width: 150px" />
             </el-form-item>
           </el-form>
         </el-collapse-item>
       </el-collapse>
       <div v-if="mode === 'live' && !form.dry_run" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
-        <el-form-item label="密钥来源">
-          <el-select v-model="form.key_id" clearable placeholder="从密钥表选择（可选）" style="width: 100%">
+        <el-form-item :label="tLive('quantLive.colKeySource')">
+          <el-select v-model="form.key_id" clearable :placeholder="tLive('quantLive.phKeySource')" style="width: 100%">
             <el-option v-for="k in keyOptions" :key="k.id" :label="k.name" :value="k.id" />
           </el-select>
-          <span class="text-xs text-gray-400">选择后复用密钥表密文；留空则使用下方明文</span>
+          <span class="text-xs text-gray-400">{{ tLive('quantLive.tipKeySource') }}</span>
         </el-form-item>
         <el-form-item label="API Key">
-          <el-input v-model="form.api_key" type="password" show-password placeholder="仅真实下单需要，加密存储" />
+          <el-input v-model="form.api_key" type="password" show-password :placeholder="tLive('quantLive.phApiSecretOnly')" />
         </el-form-item>
         <el-form-item label="API Secret">
-          <el-input v-model="form.api_secret" type="password" show-password placeholder="仅真实下单需要，加密存储" />
+          <el-input v-model="form.api_secret" type="password" show-password :placeholder="tLive('quantLive.phApiSecretOnly')" />
         </el-form-item>
       </div>
       <div v-if="strategies.length === 0" class="text-xs text-orange-500">
@@ -169,7 +169,7 @@
             <!-- 错误原因用可点击的弹出层而非 title：移动端/触屏无 hover，title 等于看不到 -->
             <el-popover v-if="row.last_error" placement="left" trigger="click" :width="360">
               <template #reference>
-                <span class="text-xs text-red-500 cursor-pointer underline">异常（点击查看）</span>
+                <span class="text-xs text-red-500 cursor-pointer underline">{{ tLive('quantLive.colErrorHint') }}</span>
               </template>
               <div class="text-xs break-all whitespace-pre-wrap">{{ row.last_error }}</div>
             </el-popover>
@@ -248,8 +248,8 @@
 
     <el-card v-if="current" ref="detailCardRef" shadow="never">      <template #header>
         <div class="flex items-center justify-between">
-          <span class="font-semibold">实例详情：{{ current.name }}</span>
-          <el-button link @click="closeDetail">关闭</el-button>
+          <span class="font-semibold">{{ tLive('quantLive.detailTitle', { name: current.name }) }}</span>
+          <el-button link @click="closeDetail">{{ tLive('quantLive.btnClose') }}</el-button>
         </div>
       </template>
       <div class="flex items-center gap-3 mb-3 text-xs">
@@ -257,119 +257,118 @@
         <span>{{ current.mode === 'live' ? tLive('quantLive.modeLive') : tLive('quantLive.modePaper') }}</span>
         <span class="text-gray-500">{{ tLive('quantLive.colNature') }}：</span>
         <span :class="current.mode === 'live' && current.dry_run === false ? 'text-red-500' : 'text-gray-600'">
-          {{ modeNatureText(current) }}{{ current.has_api_key ? '（已配置 API Key）' : '' }}
+          {{ modeNatureText(current) }}{{ current.has_api_key ? tLive('quantLive.detailApiKeyConfigured') : '' }}
         </span>
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4" v-if="current.account">
         <div class="border rounded p-3">
-          <div class="text-xs text-gray-500">账户净值</div>
+          <div class="text-xs text-gray-500">{{ tLive('quantLive.detailEquity') }}</div>
           <div class="text-lg font-semibold">{{ formatAmount(current.account.equity) }}</div>
         </div>
         <div class="border rounded p-3">
-          <div class="text-xs text-gray-500">可用现金</div>
+          <div class="text-xs text-gray-500">{{ tLive('quantLive.detailCash') }}</div>
           <div class="text-lg font-semibold">{{ formatAmount(current.account.cash) }}</div>
         </div>
         <div class="border rounded p-3">
-          <div class="text-xs text-gray-500">多头 / 空头</div>
+          <div class="text-xs text-gray-500">{{ tLive('quantLive.detailLongShort') }}</div>
           <div class="text-lg font-semibold">{{ formatQty(current.account.long_qty) }} / {{ formatQty(current.account.short_qty) }}</div>
         </div>
         <div class="border rounded p-3">
-          <div class="text-xs text-gray-500">已实现盈亏</div>
+          <div class="text-xs text-gray-500">{{ tLive('quantLive.detailRealizedPnl') }}</div>
           <div class="text-lg font-semibold">{{ formatAmount(current.account.realized_pnl) }}</div>
         </div>
         <div class="border rounded p-3">
-          <div class="text-xs text-gray-500">创建时间</div>
+          <div class="text-xs text-gray-500">{{ tLive('quantLive.detailCreated') }}</div>
           <div class="text-sm font-semibold">{{ formatDateTime(current.created_time) }}</div>
         </div>
       </div>
       <div v-if="current.last_result" class="mb-4">
         <div class="text-xs text-gray-500 mb-1">
-          最近 tick：价格 {{ current.last_result.price }} · 净值 {{ current.last_result.equity }} · 杠杆
-          {{ formatLeverage(current.last_result.leverage ?? current.leverage) }}
+          {{ tLive('quantLive.detailLastTick', { price: current.last_result.price, equity: current.last_result.equity, leverage: formatLeverage(current.last_result.leverage ?? current.leverage) }) }}
           <template v-if="(current.last_result.liquidation_price ?? 0) > 0">
-            · 强平价 {{ current.last_result.liquidation_price!.toFixed(2) }}
+            · {{ tLive('quantLive.detailLiquidationPrice', { price: current.last_result.liquidation_price!.toFixed(2) }) }}
           </template>
           · {{ current.last_result.tick_time }}
         </div>
-        <pre class="p-2 bg-gray-50 border rounded text-xs overflow-auto max-h-32">{{ (current.last_result.logs || []).join("\n") || "（无策略日志）" }}</pre>
+        <pre class="p-2 bg-gray-50 border rounded text-xs overflow-auto max-h-32">{{ (current.last_result.logs || []).join("\n") || tLive('quantLive.detailNoLogs') }}</pre>
         <div v-if="current.last_result.error" class="text-xs text-red-500 mt-1">{{ current.last_result.error }}</div>
         <!-- 未成交明细与成交口径（审计 F5）：后端刻意记录这些透明度信息，此前前端完全不展示 -->
         <div v-if="unfilledRows.length" class="mt-2">
-          <div class="text-xs text-orange-600 mb-1">未成交明细（{{ unfilledRows.length }} 笔）</div>
+          <div class="text-xs text-orange-600 mb-1">{{ tLive('quantLive.unfilledCount', { count: unfilledRows.length }) }}</div>
           <el-table :data="unfilledRows" border size="small" max-height="140">
-            <el-table-column prop="side" label="方向" width="90" />
-            <el-table-column prop="qty" label="未成交数量" width="130" />
-            <el-table-column prop="reason" label="原因" min-width="160" />
+            <el-table-column prop="side" :label="tLive('quantLive.colDirection')" width="90" />
+            <el-table-column prop="qty" :label="tLive('quantLive.colUnfilledQty')" width="130" />
+            <el-table-column prop="reason" :label="tLive('quantLive.colReason')" min-width="160" />
           </el-table>
         </div>
         <div v-if="current.last_result.fill_basis" class="text-xs text-gray-500 mt-1">
-          成交口径：{{ fillBasisText(current.last_result.fill_basis) }}
+          {{ tLive('quantLive.fillBasisPrefix', { basis: fillBasisText(current.last_result.fill_basis) }) }}
         </div>
         <!-- 被拒订单（审计 U6）：策略下单被账本/交易过滤器拒绝时的摘要 -->
         <div v-if="rejectedRows.length" class="text-xs text-red-500 mt-1">
-          被拒订单（{{ rejectedRows.length }} 笔）：{{ rejectedRows.join("、") }}
+          {{ tLive('quantLive.rejectedOrders', { count: rejectedRows.length, reasons: rejectedRows.join('、') }) }}
         </div>
       </div>
       <div class="flex items-center justify-between mb-1">
-        <div class="text-xs text-gray-500">{{ tLive('quantLive.trades') }}（第 {{ tradePage + 1 }} 页，每页 {{ tradePageSize }} 条）</div>
+        <div class="text-xs text-gray-500">{{ tLive('quantLive.trades') }}{{ tLive('quantLive.tradePageInfo', { page: tradePage + 1, size: tradePageSize }) }}</div>
         <div class="flex items-center gap-1">
-          <el-button size="small" :disabled="tradePage === 0" @click="prevTradePage">上一页</el-button>
-          <el-button size="small" :disabled="trades.length < tradePageSize" @click="nextTradePage">下一页</el-button>
+          <el-button size="small" :disabled="tradePage === 0" @click="prevTradePage">{{ tLive('quantLive.btnPrevPage') }}</el-button>
+          <el-button size="small" :disabled="trades.length < tradePageSize" @click="nextTradePage">{{ tLive('quantLive.btnNextPage') }}</el-button>
         </div>
       </div>
       <el-table :data="trades" border stripe size="small" max-height="300">
-        <el-table-column prop="trade_time" label="时间" min-width="170" />
-        <el-table-column prop="side" label="方向" width="100" />
-        <el-table-column prop="qty" label="数量" width="120" />
-        <el-table-column prop="price" label="价格" width="110" />
-        <el-table-column prop="fee" label="手续费" width="100" />
-        <el-table-column prop="pnl" label="盈亏" width="100" />
-        <el-table-column prop="reason" label="原因" min-width="140" />
+        <el-table-column prop="trade_time" :label="tLive('quantLive.colTime')" min-width="170" />
+        <el-table-column prop="side" :label="tLive('quantLive.colDirection')" width="100" />
+        <el-table-column prop="qty" :label="tLive('quantLive.colQty')" width="120" />
+        <el-table-column prop="price" :label="tLive('quantLive.colPrice')" width="110" />
+        <el-table-column prop="fee" :label="tLive('quantLive.colFee')" width="100" />
+        <el-table-column prop="pnl" :label="tLive('quantLive.colPnl')" width="100" />
+        <el-table-column prop="reason" :label="tLive('quantLive.colReason')" min-width="140" />
       </el-table>
     </el-card>
 
     <!-- 编辑实例（审计 F3）：后端 update 接口此前完全没有前端入口 -->
-    <el-dialog v-model="editVisible" title="编辑实例" width="520px">
+    <el-dialog v-model="editVisible" :title="tLive('quantLive.dlgEditInstance')" width="520px">
       <el-form :model="editForm" label-width="100px">
-        <el-form-item label="实例名称">
-          <el-input v-model="editForm.name" placeholder="实例名称" />
+        <el-form-item :label="tLive('quantLive.colNameInstance')">
+          <el-input v-model="editForm.name" :placeholder="tLive('quantLive.phInstanceName')" />
         </el-form-item>
-        <el-form-item label="手续费率">
+        <el-form-item :label="tLive('quantLive.colFeeRate')">
           <el-input-number v-model="editForm.fee_rate" :min="0" :max="0.1" :step="0.0001" :precision="4" />
         </el-form-item>
-        <el-form-item label="滑点">
+        <el-form-item :label="tLive('quantLive.colSlippage')">
           <el-input-number v-model="editForm.slippage" :min="0" :max="0.1" :step="0.0001" :precision="4" />
         </el-form-item>
         <el-form-item v-if="mode === 'live'" label="dry-run">
           <el-switch v-model="editForm.dry_run" />
-          <span class="ml-2 text-xs text-gray-500">{{ editForm.dry_run ? "模拟" : "真实下单" }}</span>
+          <span class="ml-2 text-xs text-gray-500">{{ editForm.dry_run ? tLive('quantLive.tipDryRunSim') : tLive('quantLive.natureReal') }}</span>
         </el-form-item>
         <el-collapse v-if="mode === 'live'" style="width: 100%">
-          <el-collapse-item title="高级风控（账户级限额，0 表示不启用）" name="risk">
-            <el-form-item label="日亏损上限">
+          <el-collapse-item :title="tLive('quantLive.riskCollapseTitle')" name="risk">
+            <el-form-item :label="tLive('quantLive.colMaxDailyLoss')">
               <el-input-number v-model="editForm.max_daily_loss" :min="0" :step="100" />
             </el-form-item>
-            <el-form-item label="持仓名义额上限">
+            <el-form-item :label="tLive('quantLive.colMaxPositionNotional')">
               <el-input-number v-model="editForm.max_position_notional" :min="0" :step="1000" />
             </el-form-item>
-            <el-form-item label="单笔名义额上限">
+            <el-form-item :label="tLive('quantLive.colMaxOrderNotional')">
               <el-input-number v-model="editForm.max_order_notional" :min="0" :step="1000" />
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
-        <el-form-item label="备注">
-          <el-input v-model="editForm.description" type="textarea" :rows="2" placeholder="备注" />
+        <el-form-item :label="tLive('quantLive.colRemark')">
+          <el-input v-model="editForm.description" type="textarea" :rows="2" :placeholder="tLive('quantLive.colRemark')" />
         </el-form-item>
         <el-form-item v-if="mode === 'live'" label="API Key">
-          <el-input v-model="editForm.api_key" type="password" show-password placeholder="留空表示不修改" />
+          <el-input v-model="editForm.api_key" type="password" show-password :placeholder="tLive('quantLive.phLeaveBlank')" />
         </el-form-item>
         <el-form-item v-if="mode === 'live'" label="API Secret">
-          <el-input v-model="editForm.api_secret" type="password" show-password placeholder="留空表示不修改" />
+          <el-input v-model="editForm.api_secret" type="password" show-password :placeholder="tLive('quantLive.phLeaveBlank')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="editSaving" @click="handleEditSubmit">保存</el-button>
+        <el-button @click="editVisible = false">{{ tLive('quantLive.btnCancel') }}</el-button>
+        <el-button type="primary" :loading="editSaving" @click="handleEditSubmit">{{ tLive('quantLive.btnSave') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -425,7 +424,7 @@ const rejectedRows = computed<string[]>(() => {
 
 /** 成交口径文案（审计 F5）。 */
 const fillBasisText = (basis?: string): string =>
-  ({ next_open: "下一根开盘价（精确）", mid_fallback: "盘口中间价（近似，已补半价差）" })[basis ?? ""] ?? basis ?? "-";
+  ({ next_open: tLive("quantLive.fillBasisNextOpen"), mid_fallback: tLive("quantLive.fillBasisMidFallback") })[basis ?? ""] ?? basis ?? "-";
 /** 详情卡片 DOM 引用：详情卡片位于页面底部，打开后需滚动定位，否则用户看不到变化 */
 const detailCardRef = ref<{ $el?: HTMLElement } | null>(null);
 
@@ -491,7 +490,8 @@ const formatAmount = (value?: number | null): string => (Number.isFinite(Number(
 const formatQty = (value?: number | null): string => (Number.isFinite(Number(value)) ? Number(value).toFixed(4) : "0.0000");
 /** 杠杆文案：1 倍即现货全额。 */
 const formatLeverage = (value?: number | null): string => (value && value > 0 ? `${value}x` : "1x");
-const statusText = (status: number): string => (status === 1 ? "运行中" : status === 2 ? "异常" : "已停止");
+const statusText = (status: number): string =>
+  status === 1 ? tLive("quantLive.statusRunning") : status === 2 ? tLive("quantLive.statusError") : tLive("quantLive.statusStopped");
 const statusClass = (status: number): string =>
   status === 1 ? "text-green-600" : status === 2 ? "text-red-500" : "text-gray-500";
 
@@ -516,16 +516,16 @@ const fetchStrategies = async () => {
 
 const handleCreate = async () => {
   if (!form.value.name || !form.value.strategy_name || !form.value.symbol) {
-    ElMessage.warning("请填写实例名称、策略和交易对");
+    ElMessage.warning(tLive("quantLive.msgFillRequired"));
     return;
   }
   // 创建即开启真实交易时先二次确认，防止误建真单实例（对齐编辑切真单确认风格）
   if (props.mode === "live" && form.value.mode === "live" && form.value.dry_run === false) {
     try {
       await ElMessageBox.confirm(
-        "将创建关闭 dry-run 的实盘实例，该实例启动/运行一次会使用真实资金下单，确认创建？",
-        "创建真实交易实例",
-        { type: "warning", confirmButtonText: "确认创建", cancelButtonText: "取消" },
+        tLive("quantLive.confirmCreateRealMsg"),
+        tLive("quantLive.confirmCreateRealTitle"),
+        { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmCreate"), cancelButtonText: tLive("quantLive.btnCancel") },
       );
     } catch {
       return;
@@ -539,7 +539,7 @@ const handleCreate = async () => {
       leverage: props.mode === "live" && !form.value.dry_run ? 1 : (form.value.leverage ?? 1),
     };
     await QuantLiveAPI.create(payload);
-    ElMessage.success("实例创建成功");
+    ElMessage.success(tLive("quantLive.msgCreated"));
     await fetchList();
   } finally {
     creating.value = false;
@@ -564,16 +564,16 @@ const handleStart = async (row: LiveRow) => {
   if (needsRealTradeConfirm(row)) {
     try {
       await ElMessageBox.confirm(
-        `实例「${row.name}」已关闭 dry-run，启动后将使用真实资金交易 ${row.symbol}，确认启动？`,
-        "实盘交易确认",
-        { type: "warning", confirmButtonText: "确认启动", cancelButtonText: "取消" },
+        tLive("quantLive.confirmStartMsg", { name: row.name, symbol: row.symbol }),
+        tLive("quantLive.confirmStartTitle"),
+        { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmStart"), cancelButtonText: tLive("quantLive.btnCancel") },
       );
     } catch {
       return;
     }
   }
   await QuantLiveAPI.start(row.id);
-  ElMessage.success("已启动");
+  ElMessage.success(tLive("quantLive.msgStarted"));
   await fetchList();
 };
 
@@ -582,9 +582,9 @@ const handleStop = async (row: LiveRow) => {
   if (needsRealTradeConfirm(row)) {
     try {
       await ElMessageBox.confirm(
-        `实例「${row.name}」已关闭 dry-run。停止后止损与熔断将不再评估，若仍有持仓将以真实资金裸奔，确认停止？`,
-        "实盘停止确认",
-        { type: "warning", confirmButtonText: "确认停止", cancelButtonText: "取消" },
+        tLive("quantLive.confirmStopMsg", { name: row.name }),
+        tLive("quantLive.confirmStopTitle"),
+        { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmStop"), cancelButtonText: tLive("quantLive.btnCancel") },
       );
     } catch {
       return;
@@ -592,7 +592,7 @@ const handleStop = async (row: LiveRow) => {
   }
   await QuantLiveAPI.stop(row.id);
   // 停止后风控随之失效；若后端提示仍有持仓，必须显式告知用户敞口未平
-  ElMessage.warning("已停止；若仍有持仓，止损与熔断将不再评估，请及时平仓");
+  ElMessage.warning(tLive("quantLive.msgStopped"));
   await fetchList();
 };
 
@@ -600,9 +600,9 @@ const handleTick = async (row: LiveRow) => {
   if (needsRealTradeConfirm(row)) {
     try {
       await ElMessageBox.confirm(
-        `实例「${row.name}」已关闭 dry-run，运行一次将立即发出真实市价单（${row.symbol}），确认执行？`,
-        "真实下单确认",
-        { type: "warning", confirmButtonText: "确认下单", cancelButtonText: "取消" },
+        tLive("quantLive.confirmTickMsg", { name: row.name, symbol: row.symbol }),
+        tLive("quantLive.confirmTickTitle"),
+        { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmOrder"), cancelButtonText: tLive("quantLive.btnCancel") },
       );
     } catch {
       return;
@@ -611,8 +611,8 @@ const handleTick = async (row: LiveRow) => {
   tickingId.value = row.id;
   try {
     const { data: res } = await QuantLiveAPI.tick(row.id);
-    if (res?.data?.error) ElMessage.error(`运行异常：${res.data.error}`);
-    else ElMessage.success("运行完成");
+    if (res?.data?.error) ElMessage.error(tLive("quantLive.msgRunError", { error: res.data.error }));
+    else ElMessage.success(tLive("quantLive.msgRunDone"));
     await fetchList();
     // 运行一次可能产生新成交：只要详情卡片展示的是该实例就刷新流水（审计 U9）。
     if (current.value?.id === row.id) {
@@ -645,7 +645,7 @@ const handleSelect = async (row: LiveRow) => {
     detailCardRef.value?.$el?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   } catch {
     // 后端未启动/网络异常/权限不足都会走到这里；明确提示而不是静默中断
-    ElMessage.error("加载实例详情失败，请检查后端服务或稍后重试");
+    ElMessage.error(tLive("quantLive.msgDetailLoadError"));
   }
 };
 
@@ -697,9 +697,9 @@ const handleEditSubmit = async () => {
   if (turningReal) {
     try {
       await ElMessageBox.confirm(
-        "关闭 dry-run 后，该实例下一次 tick 将真实下单并使用真实资金，确认保存？",
-        "切换为真实交易",
-        { type: "warning", confirmButtonText: "确认切换", cancelButtonText: "取消" },
+        tLive("quantLive.confirmEditRealMsg"),
+        tLive("quantLive.confirmEditRealTitle"),
+        { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmSwitch"), cancelButtonText: tLive("quantLive.btnCancel") },
       );
     } catch {
       return;
@@ -714,7 +714,7 @@ const handleEditSubmit = async () => {
     // 切换为真实交易需显式确认（审计 M21），后端会校验该标记
     if (turningReal) payload.confirm_real_trading = true;
     await QuantLiveAPI.update(editingId.value, payload);
-    ElMessage.success("已保存");
+    ElMessage.success(tLive("quantLive.msgSaved"));
     editVisible.value = false;
     await fetchList();
   } finally {
@@ -728,10 +728,10 @@ const handleFlatten = async (row: LiveRow) => {
   try {
     await ElMessageBox.confirm(
       realTrade
-        ? `实例「${row.name}」已关闭 dry-run，将立即发出真实市价单平掉 ${row.symbol} 的全部持仓，确认执行？`
-        : `确定按当前价平掉实例「${row.name}」的全部持仓？`,
-      realTrade ? "真实平仓确认" : "一键平仓",
-      { type: "warning", confirmButtonText: "确认平仓", cancelButtonText: "取消" },
+        ? tLive("quantLive.confirmFlattenRealMsg", { name: row.name, symbol: row.symbol })
+        : tLive("quantLive.confirmFlattenMsg", { name: row.name }),
+      realTrade ? tLive("quantLive.confirmFlattenRealTitle") : tLive("quantLive.btnFlatten"),
+      { type: "warning", confirmButtonText: tLive("quantLive.btnConfirmFlatten"), cancelButtonText: tLive("quantLive.btnCancel") },
     );
   } catch {
     return;
@@ -739,8 +739,8 @@ const handleFlatten = async (row: LiveRow) => {
   const { data: res } = await QuantLiveAPI.flatten(row.id);
   const closed = res?.data?.closed ?? 0;
   const errors = res?.data?.errors ?? [];
-  if (errors.length) ElMessage.warning(`已平 ${closed} 笔，${errors.length} 笔失败：${errors.join("; ")}`);
-  else ElMessage.success(`已平仓 ${closed} 笔`);
+  if (errors.length) ElMessage.warning(tLive("quantLive.msgFlattenPartial", { closed, failed: errors.length, errors: errors.join("; ") }));
+  else ElMessage.success(tLive("quantLive.msgFlattenDone", { closed }));
   await fetchList();
   if (current.value?.id === row.id) await handleSelect(row);
 };
@@ -749,23 +749,23 @@ const handleFlatten = async (row: LiveRow) => {
 const handleResetRisk = async (row: LiveRow) => {
   try {
     await ElMessageBox.confirm(
-      `确定解除实例「${row.name}」的回撤熔断/强平状态？解除后将以当前净值重置峰值并允许重新开仓。`,
-      "解除风险状态",
-      { type: "warning", confirmButtonText: "解除", cancelButtonText: "取消" },
+      tLive("quantLive.confirmResetRiskMsg", { name: row.name }),
+      tLive("quantLive.confirmResetRiskTitle"),
+      { type: "warning", confirmButtonText: tLive("quantLive.btnRelease"), cancelButtonText: tLive("quantLive.btnCancel") },
     );
   } catch {
     return;
   }
   await QuantLiveAPI.resetRisk(row.id);
-  ElMessage.success("风险状态已重置");
+  ElMessage.success(tLive("quantLive.msgRiskReset"));
   await fetchList();
 };
 
 const handleDelete = async (row: LiveRow) => {
-  await ElMessageBox.confirm(`确定删除实例「${row.name}」？`, "提示", { type: "warning" });
+  await ElMessageBox.confirm(tLive("quantLive.confirmDeleteMsg", { name: row.name }), tLive("quantLive.confirmDeleteTitle"), { type: "warning" });
   await QuantLiveAPI.remove(row.id);
   if (current.value?.id === row.id) closeDetail();
-  ElMessage.success("已删除");
+  ElMessage.success(tLive("quantLive.msgDeleted"));
   await fetchList();
 };
 
