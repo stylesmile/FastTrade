@@ -165,6 +165,26 @@ def _paper_page() -> dict:
     ]
     return page
 
+def _live_page() -> dict:
+    """构造实盘页面及其按钮级权限节点，含真实交易权限（审计新增）。
+
+    实盘页权限 ``module_quant:live:query``，按钮为
+    ``module_quant:live:{create,update,start,run,delete,real}``。其中 ``live:real``
+    是真实下单最后一道护栏（runtime/controller.py 强制校验），必须像 position:live
+    一样挂到菜单树，否则非超管角色无法通过 UI 授予，启动真单实例必 403。
+    """
+    page = _page("web3-量化-实盘", "module_quant:live:query", "QuantLive", "live", "module_quant/live/index", "ri:exchange-2-line", 5, "币安实盘交易（默认 dry-run）")
+    page["_children"] = [
+        _button("创建", "module_quant:live:create", 1, "创建实盘实例"),
+        _button("编辑", "module_quant:live:update", 2, "编辑实盘实例"),
+        _button("启停", "module_quant:live:start", 3, "启动/停止实盘实例"),
+        _button("运行一次", "module_quant:live:run", 4, "手动运行一次实盘 tick"),
+        _button("删除", "module_quant:live:delete", 5, "删除实盘实例"),
+        _button("真实交易", "module_quant:live:real", 6, "允许 dry_run=false 的真实下单（最后护栏）"),
+    ]
+    return page
+
+
 WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant menu tree
     "web3-量化", "Web3Quant", "/web3-quant", "ri:bar-chart-2-line", 8,  # 目录基础参数：名称、路由名、路径、图标、排序 | Directory base params: name, route name, path, icon, order
     "Web3 量化：币安数据下载、回测、模拟盘与实盘",  # 目录描述 | Directory description
@@ -175,8 +195,7 @@ WEB3_MENU = _directory(  # 构造 web3-量化菜单树 | Build the web3 Quant me
               "module_quant/chart/index", "ri:bar-chart-line", 2, "已下载数据的 K 线与成交量图表"),  # 图表页面：组件、图标、排序、描述 | Chart page: component, icon, order, description
         WEB3_BACKTEST_PAGE,  # 回测页面（含删除按钮权限）| Backtest page (with delete button permission)
         _paper_page(),  # 模拟盘页面（审计 U1）：独立 module_quant:paper:* 权限，含按钮级权限节点
-        _page("web3-量化-实盘", "module_quant:live:query", "QuantLive", "live",  # 实盘页面：名称、权限、路由名、路径 | Live page: name, permission, route name, path
-              "module_quant/live/index", "ri:exchange-2-line", 5, "币安实盘交易（默认 dry-run）"),  # 实盘页面：组件、图标、排序、描述 | Live page: component, icon, order, description
+        _live_page(),  # 实盘页面：独立 module_quant:live:* 权限，含 live:real 真实交易按钮节点
         _page("web3-量化-密钥", "module_quant:key:query", "QuantKey", "key",  # 密钥管理页面 | Credential management page
               "module_quant/key/index", "ri:key-2-line", 6, "交易所密钥管理（加密存储）"),  # 密钥页面：组件、图标、排序、描述 | Key page: component, icon, order, description
         _page("web3-量化-持仓", "module_quant:position:query", "QuantPosition", "position",  # 持仓管理页面 | Position management page
